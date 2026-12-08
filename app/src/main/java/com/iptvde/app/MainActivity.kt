@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var search: EditText
     private lateinit var btnCheck: TextView
     private lateinit var btnProfile: TextView
+    private lateinit var btnSort: TextView
     private lateinit var tabs: Map<Section, TextView>
 
     private lateinit var homeAdapter: HomeAdapter
@@ -94,6 +95,12 @@ class MainActivity : AppCompatActivity() {
         search = findViewById(R.id.search)
         btnCheck = findViewById(R.id.btnCheck)
         btnProfile = findViewById(R.id.btnProfile)
+        btnSort = findViewById(R.id.btnSort)
+        btnSort.setOnClickListener { sortDialog() }
+        findViewById<View>(R.id.btnSearchAll).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, SearchActivity::class.java)) }
+            focusZoom(1.04f)
+        }
 
         tabs = mapOf(
             Section.HOME to findViewById<TextView>(R.id.tabHome),
@@ -218,6 +225,8 @@ class MainActivity : AppCompatActivity() {
         selectedCategory = ALL
         tabs.forEach { (key, v) -> v.isSelected = key == s }
         btnCheck.visibility = if (s == Section.LIVE) View.VISIBLE else View.GONE
+        btnSort.visibility = if (s == Section.MOVIES || s == Section.SERIES) View.VISIBLE else View.GONE
+        updateSortButton()
         search.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
         homeList.visibility = if (s == Section.HOME) View.VISIBLE else View.GONE
         browse.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
@@ -380,9 +389,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (selectedCategory == ALL || q.isNotEmpty()) list = list.distinctBy { it.key }
+        list = applyListFilter(list)
         entryAdapter.submit(list)
         if (scrollTop) entryGrid.scrollToPosition(0)
         lastCount = "${list.size} Einträge"
+        if (section == Section.MOVIES || section == Section.SERIES) {
+            val f = filterFor(section)
+            val parts = mutableListOf(SORTS[f.sort])
+            if (f.yearIdx > 0) parts += YEARS[f.yearIdx].first
+            if (f.ratingIdx > 0) parts += RATINGS[f.ratingIdx].first
+            f.genre?.let { parts += it }
+            lastCount += " · " + parts.joinToString(", ")
+        }
         if (section == Section.LIVE) {
             val raw = rawLive?.entries?.distinctBy { it.id }?.size ?: 0
             val shown = d.entries.distinctBy { it.id }.size
@@ -452,6 +470,11 @@ class MainActivity : AppCompatActivity() {
                 acts += label to {
                     startActivity(Intent(this, EpgActivity::class.java).putExtra(EpgActivity.EXTRA_ENTRY, e.toJson().toString()))
                 }
+                acts += "🚫 Sender ausblenden" to {
+                    prefs.hideChannel(Channels.groupKey(e), e.name)
+                    Toast.makeText(this, "„${e.name}“ ausgeblendet – wieder einblenden unter ⚙", Toast.LENGTH_LONG).show()
+                    if (section == Section.LIVE) rawLive?.let { applyLive(it, keepCategory = true) } else refreshAfterChange()
+                }
             }
             EntryType.MOVIE -> {
                 val r = prefs.resumeFor(e)
@@ -504,6 +527,9 @@ class MainActivity : AppCompatActivity() {
     // ===================== Zahlentasten =====================
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_SEARCH) {
+            startActivity(Intent(this, SearchActivity::class.java)); return true
+        }
         if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 &&
             (section == Section.LIVE || section == Section.FAVORITES)
         ) {
@@ -630,6 +656,101 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ===================== Sortieren & Filtern (Filme / Serien) =====================
+
+    private class ListFilter(var sort: Int = 0, var yearIdx: Int = 0, var ratingIdx: Int = 0, var genre: String? = null) {
+        val active get() = yearIdx > 0 || ratingIdx > 0 || genre != null
+    }
+
+    private val filters = mutableMapOf<Section, ListFilter>()
+    private fun filterFor(s: Section) = filters.getOrPut(s) { ListFilter() }
+
+    private fun applyListFilter(list: List<Entry>): List<Entry> {
+        if (section != Section.MOVIES && section != Section.SERIES) return list
+        val f = filterFor(section)
+        var l = list
+        if (f.yearIdx > 0) {
+            val range = YEARS[f.yearIdx].second
+            l = l.filter { it.year in range }
+        }
+        val minR = RATINGS[f.ratingIdx].second
+        if (minR > 0) l = l.filter { it.rating >= minR }
+        f.genre?.let { g -> l = l.filter { it.genre?.contains(g, ignoreCase = true) == true } }
+        return when (f.sort) {
+            1 -> l.sortedBy { it.name.lowercase() }
+            2 -> l.sortedWith(compareByDescending<Entry> { it.year }.thenByDescending { it.added })
+            3 -> l.sortedBy { if (it.year == 0) 9999 else it.year }
+            4 -> l.sortedWith(compareByDescending<Entry> { it.rating }.thenByDescending { it.year })
+            else -> l.sortedByDescending { it.added }
+        }
+    }
+
+    private fun updateSortButton() {
+        if (!::btnSort.isInitialized) return
+        btnSort.text = if (filterFor(section).active) "⇅ Filter ●" else "⇅ Sortieren"
+    }
+
+    /** Genres, die der Anbieter mitliefert (häufigste zuerst). */
+    private fun genreOptions(): List<String> {
+        val d = data ?: return emptyList()
+        val counts = HashMap<String, Pair<String, Int>>()
+        d.entries.mapNotNull { it.genre }.forEach { g ->
+            g.split(',', '/', '|', '&', ';').map { it.trim() }.filter { it.length in 2..30 }.forEach { one ->
+                val k = one.lowercase()
+                val cur = counts[k]
+                counts[k] = Pair(cur?.first ?: one, (cur?.second ?: 0) + 1)
+            }
+        }
+        return counts.values.sortedByDescending { it.second }.take(50).map { it.first }
+    }
+
+    private fun sortDialog() {
+        val f = filterFor(section)
+        val items = arrayOf(
+            "⇅ Sortierung: ${SORTS[f.sort]}",
+            "📅 Jahr: ${YEARS[f.yearIdx].first}",
+            "★ Bewertung: ${RATINGS[f.ratingIdx].first}",
+            "🎭 Genre: ${f.genre ?: "Alle"}",
+            "↺ Alles zurücksetzen"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Sortieren & Filtern")
+            .setItems(items) { _, w ->
+                when (w) {
+                    0 -> choose("Sortierung", SORTS, f.sort) { f.sort = it }
+                    1 -> choose("Jahr", YEARS.map { it.first }.toTypedArray(), f.yearIdx) { f.yearIdx = it }
+                    2 -> choose("Bewertung", RATINGS.map { it.first }.toTypedArray(), f.ratingIdx) { f.ratingIdx = it }
+                    3 -> {
+                        val g = genreOptions()
+                        if (g.isEmpty()) {
+                            Toast.makeText(this, "Dein Anbieter liefert hier keine Genres – nutze die Kategorien links.", Toast.LENGTH_LONG).show()
+                        } else {
+                            choose("Genre", (listOf("Alle") + g).toTypedArray(), g.indexOf(f.genre) + 1) {
+                                f.genre = if (it == 0) null else g[it - 1]
+                            }
+                        }
+                    }
+                    else -> {
+                        filters[section] = ListFilter()
+                        updateEntries()
+                        updateSortButton()
+                    }
+                }
+            }.show()
+    }
+
+    private fun choose(title: String, items: Array<String>, checked: Int, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(items, checked) { d, w ->
+                onPick(w)
+                d.dismiss()
+                updateEntries()
+                updateSortButton()
+                sortDialog()
+            }.show()
+    }
+
     // ===================== Updates =====================
 
     private fun checkForUpdate() {
@@ -645,5 +766,15 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ALL = "__all__"
+        private val SORTS = arrayOf(
+            "Neu hinzugefügt", "Titel A–Z", "Jahr: neueste zuerst", "Jahr: älteste zuerst", "Bewertung: beste zuerst"
+        )
+        private val YEARS = listOf(
+            "Alle Jahre" to 0..9999, "ab 2024" to 2024..9999, "ab 2020" to 2020..9999, "ab 2015" to 2015..9999,
+            "ab 2010" to 2010..9999, "ab 2000" to 2000..9999, "1990–1999" to 1990..1999, "vor 1990" to 1..1989
+        )
+        private val RATINGS = listOf(
+            "Alle Bewertungen" to 0.0, "ab ★ 5" to 5.0, "ab ★ 6" to 6.0, "ab ★ 7" to 7.0, "ab ★ 8" to 8.0
+        )
     }
 }

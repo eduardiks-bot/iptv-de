@@ -19,6 +19,18 @@ object Repo {
 
     fun peek(section: Section): SectionData? = cache[section]
 
+    /** Nur den Speicher leeren (z. B. wenn sich die Namensbereinigung geändert hat). */
+    fun clearMemory() = cache.clear()
+
+    /** Anzeigenamen von Kategorien und Einträgen bereinigen ("DE| " usw.). */
+    private fun cleaned(d: SectionData, prefs: Prefs): SectionData {
+        val extra = prefs.nameStripList
+        return SectionData(
+            d.categories.map { it.copy(name = Channels.cleanName(it.name, extra)) },
+            d.entries.map { it.copy(name = Channels.cleanName(it.name, extra)) }
+        )
+    }
+
     fun clear(context: Context) {
         cache.clear()
         Section.values().forEach { file(context, it).delete() }
@@ -35,17 +47,16 @@ object Repo {
     suspend fun load(context: Context, api: XtreamApi, prefs: Prefs, section: Section, force: Boolean = false): SectionData {
         if (!force) cache[section]?.let { return it }
         val filter = filterFor(prefs, section)
-        val sig = prefs.server + "|" + prefs.user + "|" + filter
+        val sig = "v2|" + prefs.server + "|" + prefs.user + "|" + filter
         val f = file(context, section)
-        if (!force) readDisk(f, sig, MAX_AGE)?.let { cache[section] = it; return it }
+        if (!force) readDisk(f, sig, MAX_AGE)?.let { val c = cleaned(it, prefs); cache[section] = c; return c }
         return try {
-            api.loadSection(section, filter).also {
-                cache[section] = it
-                writeDisk(f, sig, it)
-            }
+            val raw = api.loadSection(section, filter)
+            writeDisk(f, sig, raw)
+            cleaned(raw, prefs).also { cache[section] = it }
         } catch (e: Exception) {
             // ohne Netz: alte Liste anzeigen, egal wie alt
-            readDisk(f, sig, Long.MAX_VALUE)?.also { cache[section] = it } ?: throw e
+            readDisk(f, sig, Long.MAX_VALUE)?.let { cleaned(it, prefs) }?.also { cache[section] = it } ?: throw e
         }
     }
 

@@ -59,12 +59,33 @@ object Channels {
         return base * 4 - penalty * 2 - backup
     }
 
-    private fun groupKey(e: Entry) = baseName(e.name).ifEmpty { e.name.lowercase() }
+    fun groupKey(e: Entry) = baseName(e.name).ifEmpty { e.name.lowercase() }
+
+    /** Wiederkehrende Vorsätze wie "DE| ", "DE: ", "[DE] ", "EU | Germany: " aus Anzeigenamen entfernen. */
+    private val cleanPrefix = Regex(
+        "^\\s*(?:[\\[(](?:de|ger|deu|ge|eu|germany)[\\])]\\s*[|:\\-]?\\s*" +
+            "|\\|\\s*(?:de|ger|deu|eu)\\s*\\|\\s*" +
+            "|(?:eu\\s*\\|\\s*germany|de|ger|deu|eu|germany|deutschland|at|ch|dach)\\s*[|:]\\s*" +
+            "|(?:de|ger|deu)\\s+-\\s+)",
+        RegexOption.IGNORE_CASE
+    )
+    private val cleanSuffix = Regex("\\s*(?:\\||-|:)\\s*(?:de|ger|deu)\\s*$", RegexOption.IGNORE_CASE)
+
+    fun cleanName(name: String, extra: List<String> = emptyList()): String {
+        var s = name
+        extra.forEach { w -> s = s.replace(w, " ", ignoreCase = true) }
+        repeat(4) { s = s.replace(cleanPrefix, "") }
+        s = s.replace(cleanSuffix, "")
+        s = s.replace(Regex("\\s{2,}"), " ").trim().trim('|', ':', '-', ' ', '•')
+        return s.ifBlank { name.trim() }
+    }
 
     /** Wendet "nur funktionierende" und "nur beste HD-Version" auf die Live-Liste an. */
     fun process(data: Repo.SectionData, prefs: Prefs): Repo.SectionData {
         val dead = prefs.deadIds
         var entries = data.entries
+        val hidden = prefs.hiddenChannels().keys
+        if (hidden.isNotEmpty()) entries = entries.filter { groupKey(it) !in hidden }
         if (prefs.hideDead && dead.isNotEmpty()) entries = entries.filter { it.id !in dead }
 
         if (prefs.dedupe) {

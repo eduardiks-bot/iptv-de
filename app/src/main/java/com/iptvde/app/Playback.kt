@@ -9,7 +9,11 @@ import androidx.appcompat.app.AlertDialog
 /** Gemeinsame Abspiel-Logik für alle Bildschirme. */
 object Playback {
 
-    private fun start(ctx: Context) = ctx.startActivity(Intent(ctx, PlayerActivity::class.java))
+    /** Läuft der Player schon (z. B. Archiv aus dem Player heraus), wird er wiederverwendet. */
+    private fun start(ctx: Context) = ctx.startActivity(
+        Intent(ctx, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    )
 
     fun playLive(ctx: Context, api: XtreamApi, lives: List<Entry>, index: Int) {
         val list = lives.filter { it.type == EntryType.LIVE }
@@ -49,7 +53,7 @@ object Playback {
 
     fun playArchive(ctx: Context, api: XtreamApi, e: Entry, p: Epg.Programme) {
         val title = "⏪ ${p.title} (${EpgActivity.dayHm(p.start)})"
-        PlayerQueue.set(listOf(PlayItem(title, api.archiveUrl(e, p.start, p.stop))), 0, isLive = false)
+        PlayerQueue.set(listOf(PlayItem(title, api.archiveUrl(e, p.start, p.stop), entry = e)), 0, isLive = false)
         start(ctx)
     }
 
@@ -87,15 +91,24 @@ object Playback {
                 TileInfo("${EpgActivity.hm(cur.start)} ${cur.title}", pct?.coerceIn(0, 100))
             }
             EntryType.MOVIE, EntryType.EPISODE -> {
-                val r = prefs.resumeFor(e) ?: return null
+                val r = prefs.resumeFor(e)
                 when {
-                    r.done -> TileInfo("✓ Gesehen", null, done = true)
-                    r.pos > 0 -> TileInfo("Noch ${formatLeft(r.dur - r.pos)}", r.percent)
-                    else -> null
+                    r != null && r.done -> TileInfo("✓ Gesehen", null, done = true)
+                    r != null && r.pos > 0 -> TileInfo("Noch ${formatLeft(r.dur - r.pos)}", r.percent)
+                    else -> facts(e)?.let { TileInfo(it) }
                 }
             }
-            else -> null
+            EntryType.SERIES -> facts(e)?.let { TileInfo(it) }
         }
+    }
+
+    /** "2023 · ★ 7.4" */
+    fun facts(e: Entry): String? {
+        val parts = listOfNotNull(
+            e.year.takeIf { it > 0 }?.toString(),
+            e.rating.takeIf { it > 0 }?.let { "★ " + String.format(java.util.Locale.GERMANY, "%.1f", it) }
+        )
+        return parts.joinToString(" · ").ifBlank { null }
     }
 
     fun formatLeft(ms: Long): String {

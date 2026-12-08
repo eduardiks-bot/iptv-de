@@ -30,6 +30,7 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var cbAutoCheck: CheckBox
     private lateinit var cbAutoStart: CheckBox
     private lateinit var cbAutoUpdate: CheckBox
+    private lateinit var etStrip: EditText
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
 
@@ -52,6 +53,7 @@ class LoginActivity : AppCompatActivity() {
         cbAutoCheck = findViewById(R.id.cbAutoCheck)
         cbAutoStart = findViewById(R.id.cbAutoStart)
         cbAutoUpdate = findViewById(R.id.cbAutoUpdate)
+        etStrip = findViewById(R.id.etStrip)
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
 
@@ -68,6 +70,37 @@ class LoginActivity : AppCompatActivity() {
         cbAutoCheck.isChecked = prefs.autoCheck
         cbAutoStart.isChecked = prefs.autoStartLast
         cbAutoUpdate.isChecked = prefs.autoUpdate
+        etStrip.setText(prefs.nameStrip)
+        val btnHidden = findViewById<TextView>(R.id.btnHidden)
+        fun updateHiddenLabel() {
+            btnHidden.text = "Ausgeblendete Sender verwalten (${prefs.hiddenChannels().size})"
+        }
+        updateHiddenLabel()
+        btnHidden.setOnClickListener {
+            val hidden = prefs.hiddenChannels()
+            if (hidden.isEmpty()) {
+                status.text = "Keine Sender ausgeblendet. Im Live-TV lange auf einen Sender drücken → „Sender ausblenden“."
+                return@setOnClickListener
+            }
+            val keys = hidden.keys.toList()
+            val names = keys.map { hidden[it] ?: it }.toTypedArray()
+            val checked = BooleanArray(keys.size) { true }
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Haken entfernen = wieder einblenden")
+                .setMultiChoiceItems(names, checked) { _, which, isChecked -> checked[which] = isChecked }
+                .setPositiveButton("Speichern") { _, _ ->
+                    prefs.setHiddenChannels(keys.filterIndexed { i, _ -> checked[i] }.associateWith { hidden[it] ?: it })
+                    updateHiddenLabel()
+                    status.text = "Gespeichert."
+                }
+                .setNeutralButton("Alle einblenden") { _, _ ->
+                    prefs.setHiddenChannels(emptyMap())
+                    updateHiddenLabel()
+                    status.text = "Alle Sender wieder eingeblendet."
+                }
+                .setNegativeButton("Abbrechen", null)
+                .show()
+        }
         findViewById<TextView>(R.id.versionText).text = "  Version ${BuildConfig.VERSION_NAME}"
         findViewById<View>(R.id.btnUpdate).setOnClickListener {
             if (!Updater.available) {
@@ -87,6 +120,9 @@ class LoginActivity : AppCompatActivity() {
 
         findViewById<View>(R.id.btnApplyM3u).setOnClickListener { applyM3u() }
         findViewById<View>(R.id.btnSave).setOnClickListener { save() }
+        findViewById<View>(R.id.btnBackup).setOnClickListener {
+            startActivity(Intent(this, BackupActivity::class.java))
+        }
         findViewById<View>(R.id.btnResetCheck).setOnClickListener {
             prefs.deadIds = emptySet()
             prefs.lastCheck = 0L
@@ -150,6 +186,11 @@ class LoginActivity : AppCompatActivity() {
         prefs.autoCheck = cbAutoCheck.isChecked
         prefs.autoStartLast = cbAutoStart.isChecked
         prefs.autoUpdate = cbAutoUpdate.isChecked
+        val strip = etStrip.text.toString().trim()
+        if (strip != prefs.nameStrip) {
+            prefs.nameStrip = strip
+            Repo.clearMemory()
+        }
         val epg = etEpg.text.toString().trim()
         if (epg != prefs.epgUrl) {
             prefs.epgUrl = epg

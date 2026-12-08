@@ -156,6 +156,12 @@
             android:text="Automatisch nach App-Updates suchen"
             android:textColor="@color/text" />
 
+        <TextView
+            android:id="@+id/btnBackup"
+            style="@style/Tab"
+            android:layout_marginTop="8dp"
+            android:text="📲 Einstellungen sichern / auf anderes Gerät übertragen" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -175,6 +181,18 @@
                 android:textColor="@color/text_dim"
                 android:textSize="13sp" />
         </LinearLayout>
+
+        <TextView style="@style/Label" android:text="Zusätzlich aus allen Namen entfernen (Komma-getrennt, z. B. „RAW, 50FPS, VIP“). „DE|“, „DE:“, „[DE]“ usw. werden immer entfernt." />
+        <EditText
+            android:id="@+id/etStrip"
+            style="@style/Field"
+            android:inputType="text" />
+
+        <TextView
+            android:id="@+id/btnHidden"
+            style="@style/Tab"
+            android:layout_marginBottom="8dp"
+            android:text="Ausgeblendete Sender verwalten" />
 
         <TextView
             android:id="@+id/btnResetCheck"

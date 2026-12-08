@@ -69,6 +69,26 @@ object Epg {
         return Pair(cur, next)
     }
 
+    /**
+     * Sucht Sendungstitel im ganzen Programm (z. B. "Tatort").
+     * Laufende/kommende zuerst, danach vergangene (neueste zuerst).
+     */
+    fun search(query: String, lives: List<Entry>, limit: Int = 150): List<Pair<Entry, Programme>> {
+        val q = query.trim().lowercase()
+        if (q.length < 2) return emptyList()
+        val seen = HashSet<String>()
+        val hits = ArrayList<Pair<Entry, Programme>>()
+        for (e in lives) {
+            val ch = entryToChannel[e.id] ?: continue
+            if (!seen.add(ch)) continue // gleicher Sender in mehreren Versionen nur einmal
+            byChannel[ch]?.forEach { p -> if (p.title.lowercase().contains(q)) hits += e to p }
+        }
+        val now = System.currentTimeMillis()
+        val upcoming = hits.filter { it.second.stop > now }.sortedBy { it.second.start }
+        val past = hits.filter { it.second.stop <= now }.sortedByDescending { it.second.start }
+        return (upcoming + past).take(limit)
+    }
+
     suspend fun load(context: Context, prefs: Prefs, lives: List<Entry>, force: Boolean = false) {
         mutex.withLock { loadLocked(context, prefs, lives, force) }
     }

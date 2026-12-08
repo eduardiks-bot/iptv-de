@@ -55,6 +55,30 @@ class Prefs(context: Context) {
         get() = bool("autoCheck", true)
         set(v) = putBool("autoCheck", v)
 
+    /** Selbst ausgeblendete Sender: Gruppenschlüssel -> Anzeigename */
+    fun hiddenChannels(): Map<String, String> {
+        val o = try { JSONObject(str("hiddenChannels", "{}")) } catch (e: Exception) { JSONObject() }
+        val m = LinkedHashMap<String, String>()
+        o.keys().forEach { k -> m[k] = o.optString(k) }
+        return m
+    }
+
+    fun setHiddenChannels(m: Map<String, String>) {
+        val o = JSONObject()
+        m.forEach { (k, v) -> o.put(k, v) }
+        put("hiddenChannels", o.toString())
+    }
+
+    fun hideChannel(key: String, name: String) = setHiddenChannels(hiddenChannels() + (key to name))
+
+    /** Zusätzliche Wörter/Zeichen, die aus allen Namen entfernt werden (Komma-getrennt). */
+    var nameStrip: String
+        get() = str("nameStrip", "")
+        set(v) = put("nameStrip", v)
+
+    val nameStripList: List<String>
+        get() = nameStrip.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
     /** Stream-IDs, die bei der letzten Prüfung nicht funktioniert haben. */
     var deadIds: Set<String>
         get() = HashSet(sp.getStringSet("deadIds", emptySet()) ?: emptySet())
@@ -142,7 +166,9 @@ class Prefs(context: Context) {
         } catch (e: Exception) {
             JSONArray()
         }
+        val strip = nameStripList
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> Entry.fromJson(o) } }
+            .map { it.copy(name = Channels.cleanName(it.name, strip)) }
     }
 
     private fun saveFavorites(list: List<Entry>) {
@@ -259,6 +285,70 @@ class Prefs(context: Context) {
             null
         }
         set(v) = put(pk("lastChannel"), v?.toJson()?.toString() ?: "")
+
+    // ================= Sichern / Übertragen =================
+
+    /** Alle Einstellungen als JSON (Profile, Favoriten, Weiterschauen, Filter, ausgeblendete Sender …). */
+    fun exportAll(includeLogin: Boolean): String {
+        val skip = setOf("lastUpdateCheck") + if (includeLogin) emptySet() else setOf("server", "user", "pass")
+        val data = JSONObject()
+        for ((k, v) in sp.all) {
+            if (k in skip || v == null) continue
+            val o = JSONObject()
+            when (v) {
+                is String -> o.put("t", "s").put("v", v)
+                is Boolean -> o.put("t", "b").put("v", v)
+                is Int -> o.put("t", "i").put("v", v)
+                is Long -> o.put("t", "l").put("v", v)
+                is Float -> o.put("t", "f").put("v", v.toDouble())
+                is Set<*> -> o.put("t", "set").put("v", JSONArray(v.map { it.toString() }))
+                else -> continue
+            }
+            data.put(k, o)
+        }
+        return JSONObject()
+            .put("app", "IPTV-DE")
+            .put("version", 1)
+            .put("created", System.currentTimeMillis())
+            .put("data", data)
+            .toString()
+    }
+
+    /**
+     * Übernimmt eine Sicherung. Vorhandene Werte mit gleichem Namen werden überschrieben.
+     * @return Kurzbeschreibung oder Fehlertext
+     */
+    fun importAll(json: String): Result<String> = try {
+        val root = JSONObject(json)
+        require(root.optString("app") == "IPTV-DE") { "Das ist keine IPTV-DE-Sicherung." }
+        val data = root.getJSONObject("data")
+        val ed = sp.edit()
+        var n = 0
+        data.keys().forEach { k ->
+            val o = data.optJSONObject(k) ?: return@forEach
+            when (o.optString("t")) {
+                "s" -> ed.putString(k, o.optString("v"))
+                "b" -> ed.putBoolean(k, o.optBoolean("v"))
+                "i" -> ed.putInt(k, o.optInt("v"))
+                "l" -> ed.putLong(k, o.optLong("v"))
+                "f" -> ed.putFloat(k, o.optDouble("v").toFloat())
+                "set" -> {
+                    val arr = o.optJSONArray("v") ?: JSONArray()
+                    ed.putStringSet(k, (0 until arr.length()).map { arr.optString(it) }.toSet())
+                }
+                else -> return@forEach
+            }
+            n++
+        }
+        ed.commit()
+        resumeCacheKey = null
+        resumeCache = null
+        val profiles = profiles().size
+        val favs = favorites().size
+        Result.success("$n Einstellungen übernommen · $profiles Profil(e) · $favs Favoriten im aktuellen Profil")
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
 
     companion object {
         const val DEFAULT_LIVE = "EU | Germany"

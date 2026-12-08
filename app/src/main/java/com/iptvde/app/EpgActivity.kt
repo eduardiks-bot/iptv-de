@@ -48,11 +48,19 @@ class EpgActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var progs = Epg.programmes(entry)
             var source = "EPG"
-            if (progs.isEmpty() || entry.archiveDays > 0 && progs.none { it.stop < System.currentTimeMillis() }) {
-                // Ersatz: Programm direkt vom Anbieter (enthält auch Archiv-Kennzeichen)
+            if (progs.isEmpty() || entry.archiveDays > 0) {
+                // Programm vom Anbieter: deckt das ganze Archiv ab (externes EPG oft nur 1–2 Tage zurück)
                 val provider = runCatching { api.providerEpg(entry.id) }.getOrDefault(emptyList())
                 if (provider.isNotEmpty()) {
-                    progs = provider; source = "Anbieter"
+                    if (progs.isEmpty()) {
+                        progs = provider; source = "Anbieter"
+                    } else {
+                        val firstStart = progs.first().start
+                        val older = provider.filter { it.stop <= firstStart }
+                        if (older.isNotEmpty()) {
+                            progs = older + progs; source = "EPG + Anbieter"
+                        }
+                    }
                 }
             }
             progress.visibility = View.GONE

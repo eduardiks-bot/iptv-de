@@ -1,5 +1,6 @@
 package com.iptvde.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +9,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
@@ -36,6 +39,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var panel: View
     private lateinit var panelList: RecyclerView
     private lateinit var btnPanel: TextView
+    private lateinit var btnOptions: TextView
     private lateinit var panelAdapter: ChannelPanelAdapter
 
     private val handler = Handler(Looper.getMainLooper())
@@ -68,6 +72,7 @@ class PlayerActivity : AppCompatActivity() {
         panel = findViewById(R.id.panel)
         panelList = findViewById(R.id.panelList)
         btnPanel = findViewById(R.id.btnPanel)
+        btnOptions = findViewById(R.id.btnOptions)
         resumeIndex = PlayerQueue.index
         lastIndex = resumeIndex
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -86,11 +91,31 @@ class PlayerActivity : AppCompatActivity() {
         panelAdapter = ChannelPanelAdapter { i -> hidePanel(); zapTo(i) }
         panelList.adapter = panelAdapter
         btnPanel.setOnClickListener { showPanel() }
-        if (PlayerQueue.isLive && PlayerQueue.items.size > 1) {
-            playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                btnPanel.visibility = if (visibility == View.VISIBLE && !panelVisible()) View.VISIBLE else View.GONE
-            })
+        btnOptions.setOnClickListener { showOptions() }
+        // Knöpfe (für Handy) zusammen mit der Steuerleiste ein-/ausblenden
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+            val show = visibility == View.VISIBLE && !panelVisible()
+            btnPanel.visibility = if (show && PlayerQueue.isLive && PlayerQueue.items.size > 1) View.VISIBLE else View.GONE
+            btnOptions.visibility = if (show && currentItem()?.entry?.type == EntryType.LIVE) View.VISIBLE else View.GONE
+        })
+    }
+
+    /** Neuer Inhalt für den laufenden Player (z. B. Archiv aus dem Programm heraus). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val running = player != null
+        if (running) {
+            saveProgress()
+            releasePlayer()
         }
+        resumeIndex = PlayerQueue.index
+        lastIndex = resumeIndex
+        resumePosition = -1L
+        retries = 0
+        triedAlt = false
+        if (panelVisible()) hidePanel()
+        if (running) initPlayer()
     }
 
     override fun onStart() {
@@ -245,6 +270,24 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val p = player
+        if (p != null && event.action == KeyEvent.ACTION_DOWN && !panelVisible()) {
+            val code = event.keyCode
+            val hasChannel = currentItem()?.entry?.type == EntryType.LIVE
+            // Lange OK drücken, Menü- oder Info-Taste: Optionen (Archiv, Programm, Senderliste …)
+            if ((code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) && event.repeatCount > 0) {
+                if (event.repeatCount == 1 && hasChannel) {
+                    playerView.hideController()
+                    showOptions()
+                }
+                return true
+            }
+            if ((code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_INFO) && hasChannel) {
+                showOptions(); return true
+            }
+            if (code == KeyEvent.KEYCODE_GUIDE && hasChannel) {
+                openProgramme(); return true
+            }
+        }
         if (p != null && PlayerQueue.isLive && event.action == KeyEvent.ACTION_DOWN) {
             val code = event.keyCode
             // Zahlen: direkt zu Sendernummer
@@ -259,7 +302,7 @@ class PlayerActivity : AppCompatActivity() {
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { zap(+1); return true }
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { zap(-1); return true }
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MENU -> {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (PlayerQueue.items.size > 1) { showPanel(); return true }
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
@@ -269,6 +312,38 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Optionen während des Schauens: laufende Sendung von Anfang, Programm & Archiv, Senderliste, Favorit. */
+    private fun showOptions() {
+        val item = currentItem() ?: return
+        val e = item.entry?.takeIf { it.type == EntryType.LIVE } ?: return
+        val api = XtreamApi(prefs)
+        val acts = mutableListOf<Pair<String, () -> Unit>>()
+        if (PlayerQueue.isLive) {
+            val cur = Epg.nowNext(e).first
+            if (cur != null && Playback.canPlayArchive(e, cur)) {
+                acts += "⏪ „${cur.title}“ von Anfang an" to { Playback.playArchive(this, api, e, cur) }
+            }
+        } else {
+            acts += "📺 Zurück zu Live: ${e.name}" to { Playback.playLive(this, api, listOf(e), 0) }
+        }
+        acts += (if (e.archiveDays > 0) "📅 Programm & Archiv (${e.archiveDays} Tage)" else "📅 Programm") to { openProgramme() }
+        if (PlayerQueue.isLive && PlayerQueue.items.size > 1) acts += "☰ Senderliste" to { showPanel() }
+        val fav = prefs.isFavorite(e)
+        acts += (if (fav) "★ Aus Favoriten entfernen" else "☆ Zu Favoriten hinzufügen") to {
+            val now = prefs.toggleFavorite(e)
+            Toast.makeText(this, if (now) "Zu Favoriten hinzugefügt" else "Aus Favoriten entfernt", Toast.LENGTH_SHORT).show()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(e.name)
+            .setItems(acts.map { it.first }.toTypedArray()) { _, w -> acts[w].second() }
+            .show()
+    }
+
+    private fun openProgramme() {
+        val e = currentItem()?.entry?.takeIf { it.type == EntryType.LIVE } ?: return
+        startActivity(Intent(this, EpgActivity::class.java).putExtra(EpgActivity.EXTRA_ENTRY, e.toJson().toString()))
     }
 
     private fun applyNumber() {
@@ -302,6 +377,7 @@ class PlayerActivity : AppCompatActivity() {
         val p = player ?: return
         playerView.hideController()
         btnPanel.visibility = View.GONE
+        btnOptions.visibility = View.GONE
         panelAdapter.submit(PlayerQueue.items, p.currentMediaItemIndex)
         panel.visibility = View.VISIBLE
         backCallback.isEnabled = true

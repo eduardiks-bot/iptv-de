@@ -22,7 +22,13 @@ data class Entry(
     /** Zeitpunkt, wann der Inhalt beim Anbieter hinzugefügt wurde (ms) */
     val added: Long = 0,
     /** bei Folgen: ID der Serie */
-    val seriesId: String? = null
+    val seriesId: String? = null,
+    /** Erscheinungsjahr (0 = unbekannt) */
+    val year: Int = 0,
+    /** Bewertung 0–10 (0 = unbekannt) */
+    val rating: Double = 0.0,
+    /** Genre(s), falls der Anbieter sie mitliefert */
+    val genre: String? = null
 ) {
     val key: String get() = "${type.name}:$id"
 
@@ -37,6 +43,9 @@ data class Entry(
         .put("epg", epgId ?: "")
         .put("add", added)
         .put("sid", seriesId ?: "")
+        .put("yr", year)
+        .put("rt", rating)
+        .put("gn", genre ?: "")
 
     companion object {
         fun fromJson(o: JSONObject): Entry? = try {
@@ -50,7 +59,10 @@ data class Entry(
                 o.optInt("arch", 0),
                 o.optString("epg").ifBlank { null },
                 o.optLong("add", 0L),
-                o.optString("sid").ifBlank { null }
+                o.optString("sid").ifBlank { null },
+                o.optInt("yr", 0),
+                o.optDouble("rt", 0.0).let { if (it.isNaN()) 0.0 else it },
+                o.optString("gn").ifBlank { null }
             )
         } catch (e: Exception) {
             null

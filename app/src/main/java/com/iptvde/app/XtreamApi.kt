@@ -86,19 +86,49 @@ class XtreamApi(private val prefs: Prefs) {
                         epgId = o.str("epg_channel_id")
                     )
                 }
-                Section.MOVIES -> Entry(
-                    EntryType.MOVIE, o.str("stream_id") ?: return@mapNotNull null,
-                    o.str("name") ?: "?", o.str("stream_icon"), categoryId,
-                    o.str("container_extension"),
-                    added = (o.optString("added").toLongOrNull() ?: 0L) * 1000
-                )
-                else -> Entry(
-                    EntryType.SERIES, o.str("series_id") ?: return@mapNotNull null,
-                    o.str("name") ?: "?", o.str("cover"), categoryId, null,
-                    added = (o.optString("last_modified").toLongOrNull() ?: 0L) * 1000
-                )
+                Section.MOVIES -> {
+                    val name = o.str("name") ?: "?"
+                    Entry(
+                        EntryType.MOVIE, o.str("stream_id") ?: return@mapNotNull null,
+                        name, o.str("stream_icon"), categoryId,
+                        o.str("container_extension"),
+                        added = (o.optString("added").toLongOrNull() ?: 0L) * 1000,
+                        year = yearOf(o, name),
+                        rating = ratingOf(o),
+                        genre = o.str("genre")
+                    )
+                }
+                else -> {
+                    val name = o.str("name") ?: "?"
+                    Entry(
+                        EntryType.SERIES, o.str("series_id") ?: return@mapNotNull null,
+                        name, o.str("cover"), categoryId, null,
+                        added = (o.optString("last_modified").toLongOrNull() ?: 0L) * 1000,
+                        year = yearOf(o, name),
+                        rating = ratingOf(o),
+                        genre = o.str("genre")
+                    )
+                }
             }
         }
+    }
+
+    /** Jahr aus den Feldern des Anbieters oder aus dem Namen ("Avatar (2009)"). */
+    private fun yearOf(o: JSONObject, name: String): Int {
+        val fromField = listOf("year", "releaseDate", "release_date", "releasedate")
+            .firstNotNullOfOrNull { k -> o.str(k)?.take(4)?.toIntOrNull()?.takeIf { it in 1900..2100 } }
+        if (fromField != null) return fromField
+        val m = Regex("(?:\\(|\\[|\\s-\\s|\\s)((?:19|20)\\d{2})(?:\\)|\\]|\\s*$)").findAll(name).lastOrNull()
+        val maxYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 1
+        return m?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it <= maxYear } ?: 0  // "Blade Runner 2049" ist kein Jahr
+    }
+
+    /** Bewertung 0–10 */
+    private fun ratingOf(o: JSONObject): Double {
+        val r = o.optString("rating").replace(',', '.').toDoubleOrNull() ?: 0.0
+        if (r > 0) return r.coerceAtMost(10.0)
+        val r5 = o.optString("rating_5based").replace(',', '.').toDoubleOrNull() ?: 0.0
+        return (r5 * 2).coerceAtMost(10.0)
     }
 
     /**
