@@ -53,6 +53,11 @@ class PlayerActivity : AppCompatActivity() {
     private val numberRun = Runnable { applyNumber() }
     private var numberBuffer = ""
 
+    /** eigene Kopie der Wiedergabeliste – wird nie "unter den Füßen" ausgetauscht */
+    private var items: List<PlayItem> = emptyList()
+    private var isLive = false
+    private var queueVersion = -1
+
     private var retries = 0
     private var triedAlt = false
     private var resumeIndex = 0
@@ -73,8 +78,7 @@ class PlayerActivity : AppCompatActivity() {
         panelList = findViewById(R.id.panelList)
         btnPanel = findViewById(R.id.btnPanel)
         btnOptions = findViewById(R.id.btnOptions)
-        resumeIndex = PlayerQueue.index
-        lastIndex = resumeIndex
+        takeQueue()
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -82,7 +86,7 @@ class PlayerActivity : AppCompatActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        if (PlayerQueue.items.isEmpty()) {
+        if (items.isEmpty()) {
             finish(); return
         }
 
@@ -95,32 +99,36 @@ class PlayerActivity : AppCompatActivity() {
         // Knöpfe (für Handy) zusammen mit der Steuerleiste ein-/ausblenden
         playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
             val show = visibility == View.VISIBLE && !panelVisible()
-            btnPanel.visibility = if (show && PlayerQueue.isLive && PlayerQueue.items.size > 1) View.VISIBLE else View.GONE
+            btnPanel.visibility = if (show && isLive && items.size > 1) View.VISIBLE else View.GONE
             btnOptions.visibility = if (show && currentItem()?.entry?.type == EntryType.LIVE) View.VISIBLE else View.GONE
         })
-    }
-
-    /** Neuer Inhalt für den laufenden Player (z. B. Archiv aus dem Programm heraus). */
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val running = player != null
-        if (running) {
-            saveProgress()
-            releasePlayer()
-        }
-        resumeIndex = PlayerQueue.index
-        lastIndex = resumeIndex
-        resumePosition = -1L
-        retries = 0
-        triedAlt = false
-        if (panelVisible()) hidePanel()
-        if (running) initPlayer()
     }
 
     override fun onStart() {
         super.onStart()
         active = true
+        // Wurde inzwischen eine neue Liste gewählt (z. B. Archiv im Programm), diese übernehmen
+        if (queueVersion != PlayerQueue.version) takeQueue()
+        initPlayer()
+    }
+
+    private fun takeQueue() {
+        items = PlayerQueue.items
+        isLive = PlayerQueue.isLive
+        queueVersion = PlayerQueue.version
+        resumeIndex = PlayerQueue.index
+        lastIndex = resumeIndex
+        resumePosition = -1L
+        retries = 0
+        triedAlt = false
+    }
+
+    /** Neue Liste im laufenden Player abspielen (ohne Neustart des Bildschirms). */
+    fun reloadQueue() {
+        saveProgress()
+        releasePlayer()
+        takeQueue()
+        if (panelVisible()) hidePanel()
         initPlayer()
     }
 
@@ -131,10 +139,10 @@ class PlayerActivity : AppCompatActivity() {
         active = false
     }
 
-    private fun currentItem(): PlayItem? = player?.let { PlayerQueue.items.getOrNull(it.currentMediaItemIndex) }
+    private fun currentItem(): PlayItem? = player?.let { items.getOrNull(it.currentMediaItemIndex) }
 
     private fun initPlayer() {
-        if (player != null || PlayerQueue.items.isEmpty()) return
+        if (player != null || items.isEmpty()) return
         val http = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setUserAgent(XtreamApi.USER_AGENT)
@@ -147,18 +155,18 @@ class PlayerActivity : AppCompatActivity() {
         playerView.player = p
         playerView.keepScreenOn = true
 
-        val items = PlayerQueue.items.map {
+        val mediaItems = items.map {
             MediaItem.Builder()
                 .setUri(it.url)
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(it.title).build())
                 .build()
         }
         val startPos = when {
-            PlayerQueue.isLive -> 0L
+            isLive -> 0L
             resumePosition >= 0 -> resumePosition
-            else -> PlayerQueue.items.getOrNull(resumeIndex)?.startMs ?: 0L
+            else -> items.getOrNull(resumeIndex)?.startMs ?: 0L
         }
-        p.setMediaItems(items, resumeIndex, startPos)
+        p.setMediaItems(mediaItems, resumeIndex, startPos)
         p.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 retries = 0
@@ -166,7 +174,7 @@ class PlayerActivity : AppCompatActivity() {
                 val idx = p.currentMediaItemIndex
                 // Automatisch zur nächsten Folge gewechselt -> vorherige als gesehen markieren
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && idx != lastIndex) {
-                    PlayerQueue.items.getOrNull(lastIndex)?.let { prefs.markDone(it) }
+                    items.getOrNull(lastIndex)?.let { prefs.markDone(it) }
                 }
                 lastIndex = idx
                 rememberChannel()
@@ -184,7 +192,7 @@ class PlayerActivity : AppCompatActivity() {
                 // Archiv: zweites Adressformat versuchen (/streaming/timeshift.php)
                 val curUrl = pl.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
                 val alt = altTimeshiftUrl(curUrl)
-                if (!PlayerQueue.isLive && alt != null && !triedAlt) {
+                if (!isLive && alt != null && !triedAlt) {
                     triedAlt = true
                     val title = pl.currentMediaItem?.mediaMetadata?.title
                     pl.setMediaItem(
@@ -199,14 +207,14 @@ class PlayerActivity : AppCompatActivity() {
                     showInfo("Verbindung wird neu aufgebaut …")
                     handler.postDelayed({
                         player?.let {
-                            if (PlayerQueue.isLive) it.seekToDefaultPosition()
+                            if (isLive) it.seekToDefaultPosition()
                             it.prepare()
                             it.play()
                         }
                     }, 1500)
                 } else {
                     showInfo("Wiedergabe nicht möglich (${error.errorCodeName}).\n" +
-                        if (PlayerQueue.isLive) "Hoch/Runter oder ◀ ▶ für andere Sender." else "Zurück zum Menü.", 8000)
+                        if (isLive) "Hoch/Runter oder ◀ ▶ für andere Sender." else "Zurück zum Menü.", 8000)
                 }
                 pl.playWhenReady = true
             }
@@ -214,19 +222,19 @@ class PlayerActivity : AppCompatActivity() {
         p.prepare()
         p.playWhenReady = true
         rememberChannel()
-        val first = PlayerQueue.items.getOrNull(resumeIndex)
-        if (!PlayerQueue.isLive && startPos > 5_000) {
+        val first = items.getOrNull(resumeIndex)
+        if (!isLive && startPos > 5_000) {
             showInfo("${first?.title ?: ""}\nFortgesetzt bei ${Playback.formatPos(startPos)}", 4500)
         } else {
             showInfo(first?.title ?: "")
         }
-        if (!PlayerQueue.isLive) handler.postDelayed(saveTick, 10_000)
+        if (!isLive) handler.postDelayed(saveTick, 10_000)
     }
 
     private fun releasePlayer() {
         player?.let {
             resumeIndex = it.currentMediaItemIndex
-            resumePosition = if (PlayerQueue.isLive) 0L else it.currentPosition
+            resumePosition = if (isLive) 0L else it.currentPosition
             it.release()
         }
         player = null
@@ -235,7 +243,7 @@ class PlayerActivity : AppCompatActivity() {
 
     /** Wiedergabestand für "Weiterschauen" speichern. */
     private fun saveProgress() {
-        if (PlayerQueue.isLive) return
+        if (isLive) return
         val p = player ?: return
         val item = currentItem() ?: return
         val dur = p.duration
@@ -243,7 +251,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun rememberChannel() {
-        if (PlayerQueue.isLive) currentItem()?.entry?.let { prefs.lastChannel = it }
+        if (isLive) currentItem()?.entry?.let { prefs.lastChannel = it }
     }
 
     private fun showInfo(text: String, ms: Long = 4000) {
@@ -251,10 +259,10 @@ class PlayerActivity : AppCompatActivity() {
         val p = player
         val isStatus = text.startsWith("Verbindung") || text.startsWith("Wiedergabe") || text.startsWith("Sender Nr")
         var full = text
-        if (!isStatus && PlayerQueue.isLive && p != null) {
+        if (!isStatus && isLive && p != null) {
             val idx = p.currentMediaItemIndex
-            if (PlayerQueue.items.size > 1) full = "${idx + 1}  $text"
-            PlayerQueue.items.getOrNull(idx)?.entry?.let { e ->
+            if (items.size > 1) full = "${idx + 1}  $text"
+            items.getOrNull(idx)?.entry?.let { e ->
                 val (cur, next) = Epg.nowNext(e)
                 cur?.let { full += "\nJetzt: ${EpgActivity.hm(it.start)}–${EpgActivity.hm(it.stop)}  ${it.title}" }
                 next?.let { full += "\nDanach: ${EpgActivity.hm(it.start)}  ${it.title}" }
@@ -288,10 +296,10 @@ class PlayerActivity : AppCompatActivity() {
                 openProgramme(); return true
             }
         }
-        if (p != null && PlayerQueue.isLive && event.action == KeyEvent.ACTION_DOWN) {
+        if (p != null && isLive && event.action == KeyEvent.ACTION_DOWN) {
             val code = event.keyCode
             // Zahlen: direkt zu Sendernummer
-            if (code in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 && PlayerQueue.items.size > 1) {
+            if (code in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 && items.size > 1) {
                 numberBuffer += (code - KeyEvent.KEYCODE_0).toString()
                 showInfo("Sender Nr. $numberBuffer", 1500)
                 handler.removeCallbacks(numberRun)
@@ -303,10 +311,10 @@ class PlayerActivity : AppCompatActivity() {
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { zap(+1); return true }
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { zap(-1); return true }
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (PlayerQueue.items.size > 1) { showPanel(); return true }
+                        if (items.size > 1) { showPanel(); return true }
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        showInfo(PlayerQueue.items.getOrNull(p.currentMediaItemIndex)?.title ?: "", 5000)
+                        showInfo(items.getOrNull(p.currentMediaItemIndex)?.title ?: "", 5000)
                     }
                 }
             }
@@ -320,7 +328,7 @@ class PlayerActivity : AppCompatActivity() {
         val e = item.entry?.takeIf { it.type == EntryType.LIVE } ?: return
         val api = XtreamApi(prefs)
         val acts = mutableListOf<Pair<String, () -> Unit>>()
-        if (PlayerQueue.isLive) {
+        if (isLive) {
             val cur = Epg.nowNext(e).first
             if (cur != null && Playback.canPlayArchive(e, cur)) {
                 acts += "⏪ „${cur.title}“ von Anfang an" to { Playback.playArchive(this, api, e, cur) }
@@ -329,7 +337,7 @@ class PlayerActivity : AppCompatActivity() {
             acts += "📺 Zurück zu Live: ${e.name}" to { Playback.playLive(this, api, listOf(e), 0) }
         }
         acts += (if (e.archiveDays > 0) "📅 Programm & Archiv (${e.archiveDays} Tage)" else "📅 Programm") to { openProgramme() }
-        if (PlayerQueue.isLive && PlayerQueue.items.size > 1) acts += "☰ Senderliste" to { showPanel() }
+        if (isLive && items.size > 1) acts += "☰ Senderliste" to { showPanel() }
         val fav = prefs.isFavorite(e)
         acts += (if (fav) "★ Aus Favoriten entfernen" else "☆ Zu Favoriten hinzufügen") to {
             val now = prefs.toggleFavorite(e)
@@ -343,13 +351,15 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun openProgramme() {
         val e = currentItem()?.entry?.takeIf { it.type == EntryType.LIVE } ?: return
-        startActivity(Intent(this, EpgActivity::class.java).putExtra(EpgActivity.EXTRA_ENTRY, e.toJson().toString()))
+        startActivity(Intent(this, EpgActivity::class.java)
+            .putExtra(EpgActivity.EXTRA_ENTRY, e.toJson().toString())
+            .putExtra(Playback.EXTRA_FROM_PLAYER, true))
     }
 
     private fun applyNumber() {
         val n = numberBuffer.toIntOrNull()
         numberBuffer = ""
-        if (n != null && n in 1..PlayerQueue.items.size) zapTo(n - 1)
+        if (n != null && n in 1..items.size) zapTo(n - 1)
         else showInfo("Keinen Sender mit Nummer $n", 2000)
     }
 
@@ -378,7 +388,7 @@ class PlayerActivity : AppCompatActivity() {
         playerView.hideController()
         btnPanel.visibility = View.GONE
         btnOptions.visibility = View.GONE
-        panelAdapter.submit(PlayerQueue.items, p.currentMediaItemIndex)
+        panelAdapter.submit(items, p.currentMediaItemIndex)
         panel.visibility = View.VISIBLE
         backCallback.isEnabled = true
         val idx = p.currentMediaItemIndex

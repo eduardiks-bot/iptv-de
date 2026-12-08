@@ -86,7 +86,7 @@ data class PlayItem(
 )
 
 /** Zusatzinfos für eine Kachel: Textzeile, Fortschritt in %, gesehen. */
-data class TileInfo(val text: String? = null, val progress: Int? = null, val done: Boolean = false)
+data class TileInfo(val text: String? = null, val progress: Int? = null, val done: Boolean = false, val time: String? = null)
 
 /** Gespeicherter Wiedergabestand. */
 data class Resume(
@@ -122,10 +122,16 @@ object PlayerQueue {
     var items: List<PlayItem> = emptyList()
     var index: Int = 0
     var isLive: Boolean = false
+    /** wird bei jeder neuen Liste erhöht – so merkt der Player, dass er neu laden muss */
+    var version: Int = 0
+    /** zuletzt gespielte Live-Senderliste (für "Zurück zu Live" mit Umschalten) */
+    var lastLive: List<PlayItem> = emptyList()
 
     fun set(items: List<PlayItem>, index: Int, isLive: Boolean) {
         this.items = items
         this.index = index.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         this.isLive = isLive
+        if (isLive && items.size > 1) lastLive = items
+        version++
     }
 }

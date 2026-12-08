@@ -69,7 +69,7 @@
         android:layout_marginTop="4dp"
         android:max="100"
         android:progressBackgroundTint="#33FFFFFF"
-        android:progressTint="@color/accent"
+        android:progressTint="@color/red"
         android:visibility="gone" />
 
     <TextView

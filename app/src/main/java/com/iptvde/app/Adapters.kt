@@ -89,7 +89,11 @@ class EntryAdapter(
         val done: TextView = view.findViewById(R.id.done)
         val sub: TextView = view.findViewById(R.id.sub)
         val bar: ProgressBar = view.findViewById(R.id.bar)
+        /** nur bei Senderkarten */
+        val time: TextView? = view.findViewById(R.id.time)
     }
+
+    override fun getItemViewType(position: Int) = if (items[position].type == EntryType.LIVE) TYPE_CARD else TYPE_TILE
 
     fun submit(list: List<Entry>) {
         items = list
@@ -102,29 +106,30 @@ class EntryAdapter(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_entry, parent, false)
-        cardWidthDp?.let { w -> v.layoutParams = v.layoutParams.apply { width = v.dp(w) } }
+        val layout = if (viewType == TYPE_CARD) R.layout.item_channel_card else R.layout.item_entry
+        val v = LayoutInflater.from(parent.context).inflate(layout, parent, false)
         return VH(v)
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val e = items[position]
         val v = holder.itemView
+        // Feste Breite in waagerechten Reihen (hier gesetzt, weil Ansichten zwischen Reihen wiederverwendet werden)
+        cardWidthDp?.let { w ->
+            val px = v.dp(if (e.type == EntryType.LIVE) maxOf(w, 300) else w)
+            if (v.layoutParams.width != px) v.layoutParams = v.layoutParams.apply { width = px }
+        }
         holder.title.text = if (numbered && e.type == EntryType.LIVE) "${position + 1}  ${e.name}" else e.name
         holder.fav.visibility = if (e.key in favKeys) View.VISIBLE else View.GONE
         holder.archive.visibility = if (e.archiveDays > 0) View.VISIBLE else View.GONE
 
-        // Einheitliche Bildgrößen je Art
-        val boxHeight = when (e.type) {
-            EntryType.LIVE -> v.dp(84)
-            EntryType.EPISODE -> v.dp(110)
-            else -> if (cardWidthDp != null) v.dp((cardWidthDp * 1.45f).toInt() - 12) else v.dp(210)
-        }
-        holder.imageBox.layoutParams = holder.imageBox.layoutParams.apply { height = boxHeight }
-        if (e.type == EntryType.LIVE) {
-            holder.image.scaleType = ImageView.ScaleType.FIT_CENTER
-            holder.image.setPadding(v.dp(14), v.dp(10), v.dp(14), v.dp(10))
-        } else {
+        // Einheitliche Bildgrößen je Art (Senderkarten haben feste Größe)
+        if (e.type != EntryType.LIVE) {
+            val boxHeight = when (e.type) {
+                EntryType.EPISODE -> v.dp(110)
+                else -> if (cardWidthDp != null) v.dp((cardWidthDp * 1.45f).toInt() - 12) else v.dp(210)
+            }
+            holder.imageBox.layoutParams = holder.imageBox.layoutParams.apply { height = boxHeight }
             holder.image.scaleType = ImageView.ScaleType.CENTER_CROP
             holder.image.setPadding(0, 0, 0, 0)
         }
@@ -142,7 +147,9 @@ class EntryAdapter(
         holder.sub.text = ti?.text.orEmpty()
         holder.sub.visibility = if (ti?.text.isNullOrBlank()) View.GONE else View.VISIBLE
         val pct = ti?.progress
-        holder.bar.visibility = if (pct != null && pct > 0 && ti?.done != true) View.VISIBLE else View.GONE
+        val hiddenBar = if (e.type == EntryType.LIVE) View.INVISIBLE else View.GONE
+        holder.bar.visibility = if (pct != null && pct > 0 && ti?.done != true) View.VISIBLE else hiddenBar
+        holder.time?.text = ti?.time ?: if (e.type == EntryType.LIVE && ti == null) "Kein Programm verfügbar" else ""
         holder.bar.progress = pct ?: 0
         holder.done.visibility = if (ti?.done == true) View.VISIBLE else View.GONE
 
@@ -150,10 +157,15 @@ class EntryAdapter(
         if (onLongClick != null) {
             v.setOnLongClickListener { onLongClick.invoke(e); true }
         }
-        v.focusZoom()
+        v.focusZoom(if (e.type == EntryType.LIVE) 1.03f else 1.06f)
     }
 
     override fun getItemCount() = items.size
+
+    companion object {
+        const val TYPE_TILE = 0
+        const val TYPE_CARD = 1
+    }
 }
 
 // ===================== Startseite =====================
@@ -240,8 +252,12 @@ class HomeAdapter(
                 h.title.text = item.title
                 h.rowId = item.id
                 h.entries = item.entries
-                val wide = item.entries.firstOrNull()?.type == EntryType.LIVE || item.entries.firstOrNull()?.type == EntryType.EPISODE
-                val w = if (wide) 180 else 135
+                val first = item.entries.firstOrNull()?.type
+                val w = when (first) {
+                    EntryType.LIVE -> 300
+                    EntryType.EPISODE -> 180
+                    else -> 135
+                }
                 if (h.adapter == null || h.width != w) {
                     h.width = w
                     h.adapter = EntryAdapter(

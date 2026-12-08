@@ -43,6 +43,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnProfile: TextView
     private lateinit var btnSort: TextView
     private lateinit var tabs: Map<Section, TextView>
+    private lateinit var sideMenu: View
+    private lateinit var menuShade: View
+    private lateinit var sectionTitle: TextView
 
     private lateinit var homeAdapter: HomeAdapter
     private lateinit var categoryAdapter: CategoryAdapter
@@ -102,18 +105,38 @@ class MainActivity : AppCompatActivity() {
             focusZoom(1.04f)
         }
 
-        tabs = mapOf(
-            Section.HOME to findViewById<TextView>(R.id.tabHome),
-            Section.LIVE to findViewById<TextView>(R.id.tabLive),
-            Section.MOVIES to findViewById<TextView>(R.id.tabMovies),
-            Section.SERIES to findViewById<TextView>(R.id.tabSeries),
-            Section.FAVORITES to findViewById<TextView>(R.id.tabFav)
-        )
-        tabs.forEach { (s, v) -> v.setOnClickListener { showSection(s) }; v.focusZoom(1.04f) }
-        findViewById<TextView>(R.id.tabGuide).apply {
-            setOnClickListener { startActivity(Intent(this@MainActivity, GuideActivity::class.java)) }
-            focusZoom(1.04f)
+        // Seitenmenü
+        sideMenu = findViewById(R.id.sideMenu)
+        menuShade = findViewById(R.id.menuShade)
+        sectionTitle = findViewById(R.id.sectionTitle)
+        menuShade.setOnClickListener { closeMenu() }
+        findViewById<View>(R.id.btnMenu).apply {
+            setOnClickListener { if (menuOpen()) closeMenu() else openMenu() }
+            focusZoom(1.05f)
         }
+        tabs = mapOf(
+            Section.HOME to findViewById<TextView>(R.id.menuHome),
+            Section.LIVE to findViewById<TextView>(R.id.menuLive),
+            Section.MOVIES to findViewById<TextView>(R.id.menuMovies),
+            Section.SERIES to findViewById<TextView>(R.id.menuSeries),
+            Section.FAVORITES to findViewById<TextView>(R.id.menuFav)
+        )
+        tabs.forEach { (s, v) -> v.setOnClickListener { closeMenu(); showSection(s) } }
+        findViewById<View>(R.id.menuGuide).setOnClickListener {
+            closeMenu(); startActivity(Intent(this@MainActivity, GuideActivity::class.java))
+        }
+        findViewById<View>(R.id.menuSearch).setOnClickListener {
+            closeMenu(); startActivity(Intent(this@MainActivity, SearchActivity::class.java))
+        }
+        findViewById<View>(R.id.menuProfile).setOnClickListener { closeMenu(); profileDialog() }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    menuOpen() -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true } // 2× Zurück = beenden
+                    else -> openMenu()
+                }
+            }
+        })
 
         findViewById<View>(R.id.btnReload).setOnClickListener {
             if (section == Section.LIVE || section == Section.HOME) {
@@ -122,6 +145,7 @@ class MainActivity : AppCompatActivity() {
             showSection(section, force = true)
         }
         findViewById<View>(R.id.btnSettings).setOnClickListener {
+            closeMenu()
             startActivity(Intent(this, LoginActivity::class.java))
         }
         btnProfile.setOnClickListener { profileDialog() }
@@ -134,10 +158,7 @@ class MainActivity : AppCompatActivity() {
         homeList.adapter = homeAdapter
 
         // Kategorien + Raster
-        val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-        categoryList.layoutManager = LinearLayoutManager(
-            this, if (portrait) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL, false
-        )
+        categoryList.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
         categoryAdapter = CategoryAdapter { c ->
             selectedCategory = c.id
             categoryAdapter.select(c.id)
@@ -145,14 +166,21 @@ class MainActivity : AppCompatActivity() {
         }
         categoryList.adapter = categoryAdapter
 
-        entryGrid.layoutManager = GridLayoutManager(this, 3)
-        entryGrid.post {
-            val dp = resources.displayMetrics.density
-            val span = (entryGrid.width / (150 * dp)).toInt().coerceAtLeast(2)
-            (entryGrid.layoutManager as GridLayoutManager).spanCount = span
-        }
+        val grid = GridLayoutManager(this, 4)
+        entryGrid.layoutManager = grid
         entryAdapter = EntryAdapter(prefs, ::openEntry, ::onLongPress, ::tileInfo, numbered = true)
         entryGrid.adapter = entryAdapter
+        // Raster in 150-dp-Spalten; Senderkarten sind doppelt so breit
+        grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int): Int {
+                val e = entryAdapter.items.getOrNull(position) ?: return 1
+                return if (e.type == EntryType.LIVE) minOf(2, grid.spanCount) else 1
+            }
+        }
+        entryGrid.post {
+            val dp = resources.displayMetrics.density
+            grid.spanCount = (entryGrid.width / (150 * dp)).toInt().coerceAtLeast(2)
+        }
 
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -163,7 +191,7 @@ class MainActivity : AppCompatActivity() {
         Epg.addListener(epgListener)
         val wantAutoStart = savedInstanceState == null && prefs.autoStartLast
         showSection(Section.HOME)
-        tabs[Section.HOME]?.requestFocus()
+        homeList.requestFocus()
 
         // Sender im Hintergrund laden: EPG, letzter Sender, automatische Prüfung
         lifecycleScope.launch { ensureLive(autoStart = wantAutoStart) }
@@ -224,6 +252,14 @@ class MainActivity : AppCompatActivity() {
         section = s
         selectedCategory = ALL
         tabs.forEach { (key, v) -> v.isSelected = key == s }
+        sectionTitle.text = when (s) {
+            Section.HOME -> "Startseite"
+            Section.LIVE -> "Sender"
+            Section.MOVIES -> "Filme"
+            Section.SERIES -> "Serien"
+            Section.FAVORITES -> "Mein Inhalt"
+        }
+        categoryList.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
         btnCheck.visibility = if (s == Section.LIVE) View.VISIBLE else View.GONE
         btnSort.visibility = if (s == Section.MOVIES || s == Section.SERIES) View.VISIBLE else View.GONE
         updateSortButton()
@@ -237,7 +273,8 @@ class MainActivity : AppCompatActivity() {
             Section.FAVORITES -> {
                 val favs = prefs.favorites()
                 val groups = listOf(
-                    Category(ALL, "Alle"),
+                    Category(ALL, "Alle Favoriten"),
+                    Category(CONTINUE, "⏯ Weiterschauen"),
                     Category(EntryType.LIVE.name, "Sender"),
                     Category(EntryType.MOVIE.name, "Filme"),
                     Category(EntryType.SERIES.name, "Serien")
@@ -381,6 +418,8 @@ class MainActivity : AppCompatActivity() {
         var list = d.entries
         if (q.isNotEmpty()) {
             list = list.filter { XtreamApi.norm(it.name).contains(q) }
+        } else if (section == Section.FAVORITES && selectedCategory == CONTINUE) {
+            list = prefs.continueList().map { r -> r.entry.copy(name = r.label, icon = r.entry.icon ?: r.cover) }
         } else if (selectedCategory != ALL) {
             list = if (section == Section.FAVORITES) {
                 list.filter { it.type.name == selectedCategory }
@@ -553,10 +592,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ===================== Seitenmenü =====================
+
+    private fun menuOpen() = ::sideMenu.isInitialized && sideMenu.visibility == View.VISIBLE
+
+    private fun openMenu() {
+        menuShade.visibility = View.VISIBLE
+        sideMenu.visibility = View.VISIBLE
+        sideMenu.translationX = -sideMenu.width.toFloat().coerceAtLeast(300f)
+        sideMenu.animate().translationX(0f).setDuration(160).start()
+        (tabs[section] ?: tabs[Section.HOME])?.requestFocus()
+    }
+
+    private fun closeMenu() {
+        if (!menuOpen()) return
+        sideMenu.visibility = View.GONE
+        menuShade.visibility = View.GONE
+        if (section == Section.HOME) homeList.requestFocus() else entryGrid.requestFocus()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Fernbedienung: Menü-Taste öffnet/schließt das Seitenmenü
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (menuOpen()) closeMenu() else openMenu()
+            return true
+        }
+        // Im Menü nach rechts = Menü schließen
+        if (menuOpen() && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            closeMenu(); return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     // ===================== Profile =====================
 
     private fun updateProfileButton() {
         btnProfile.text = if (prefs.profiles().size > 1) "👤 ${prefs.currentProfile.name}" else "👤"
+        if (::sideMenu.isInitialized) findViewById<TextView>(R.id.menuProfile).text = "👤   Profil: ${prefs.currentProfile.name}"
     }
 
     private fun profileDialog() {
@@ -766,6 +838,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ALL = "__all__"
+        private const val CONTINUE = "__continue__"
         private val SORTS = arrayOf(
             "Neu hinzugefügt", "Titel A–Z", "Jahr: neueste zuerst", "Jahr: älteste zuerst", "Bewertung: beste zuerst"
         )

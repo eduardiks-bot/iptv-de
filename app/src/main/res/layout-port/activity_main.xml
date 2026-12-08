@@ -1,115 +1,179 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Hochformat (Handy) -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="10dp">
+    android:background="@color/bg">
 
     <LinearLayout
+        android:id="@+id/content"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="10dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="6dp">
 
-        <HorizontalScrollView
-            android:layout_width="0dp"
+        <!-- Kopfzeile: Menü · Logo · Suche · Profil -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:scrollbars="none">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <LinearLayout
+            <TextView android:id="@+id/btnMenu" style="@style/TopButton" android:text="☰" android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/sectionTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/logo"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:layout_marginEnd="12dp"
+                android:letterSpacing="0.12"
+                android:text="IPTV DE"
+                android:textColor="@color/accent"
+                android:textSize="18sp"
+                android:textStyle="bold" />
 
-                <TextView android:id="@+id/tabHome" style="@style/Tab" android:text="🏠 Start" />
-                <TextView android:id="@+id/tabLive" style="@style/Tab" android:text="📺 Live" />
-                <TextView android:id="@+id/tabGuide" style="@style/Tab" android:text="📅 Guide" />
-                <TextView android:id="@+id/tabMovies" style="@style/Tab" android:text="🎬 Filme" />
-                <TextView android:id="@+id/tabSeries" style="@style/Tab" android:text="🎞 Serien" />
-                <TextView android:id="@+id/tabFav" style="@style/Tab" android:text="★ Favoriten" />
-            </LinearLayout>
-        </HorizontalScrollView>
-
-        <TextView android:id="@+id/btnSearchAll" style="@style/Tab" android:text="🔍" />
-        <TextView android:id="@+id/btnProfile" style="@style/Tab" android:text="👤" />
-        <TextView android:id="@+id/btnSettings" style="@style/Tab" android:layout_marginEnd="0dp" android:text="⚙" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/toolRow"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <EditText
-            android:id="@+id/search"
-            style="@style/Field"
-            android:layout_width="0dp"
-            android:layout_marginEnd="8dp"
-            android:layout_marginBottom="0dp"
-            android:layout_weight="1"
-            android:hint="🔍 Suchen …"
-            android:imeOptions="actionSearch"
-            android:inputType="text" />
-
-        <TextView android:id="@+id/btnSort" style="@style/Tab" android:text="⇅ Sortieren" android:visibility="gone" />
-        <TextView android:id="@+id/btnCheck" style="@style/Tab" android:text="✓" />
-        <TextView android:id="@+id/btnReload" style="@style/Tab" android:layout_marginEnd="0dp" android:text="⟳" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="2"
-        android:textColor="@color/text_dim"
-        android:textSize="12sp" />
-
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
-
-        <LinearLayout
-            android:id="@+id/browse"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical">
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/categoryList"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:clipToPadding="false" />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/entryGrid"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:clipToPadding="false" />
+            <TextView android:id="@+id/btnSearchAll" style="@style/TopButton" android:text="🔍" />
+            <TextView android:id="@+id/btnProfile" style="@style/TopButton" android:layout_marginEnd="0dp" android:text="👤" />
         </LinearLayout>
 
+        <!-- Kategorien als Chips -->
         <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/homeList"
+            android:id="@+id/categoryList"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingBottom="24dp"
-            android:visibility="gone" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:clipToPadding="false" />
 
-        <ProgressBar
-            android:id="@+id/progress"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:layout_gravity="center"
-            android:indeterminateTint="@color/accent"
-            android:visibility="gone" />
-    </FrameLayout>
-</LinearLayout>
+        <LinearLayout
+            android:id="@+id/toolRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/search"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginBottom="0dp"
+                android:layout_weight="1"
+                android:hint="Liste durchsuchen …"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:padding="9dp"
+                android:textSize="14sp" />
+
+            <TextView android:id="@+id/btnSort" style="@style/TopButton" android:text="⇅ Sortieren" android:visibility="gone" />
+            <TextView android:id="@+id/btnCheck" style="@style/TopButton" android:text="✓ Prüfen" />
+            <TextView android:id="@+id/btnReload" style="@style/TopButton" android:layout_marginEnd="0dp" android:text="⟳" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_dim"
+            android:textSize="12sp" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/browse"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/entryGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="16dp" />
+            </LinearLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/homeList"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingBottom="24dp"
+                android:visibility="gone" />
+
+            <ProgressBar
+                android:id="@+id/progress"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_gravity="center"
+                android:indeterminateTint="@color/accent"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- Abdunkeln hinter dem Menü -->
+    <View
+        android:id="@+id/menuShade"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#99000000"
+        android:clickable="true"
+        android:visibility="gone" />
+
+    <!-- Seitenmenü -->
+    <ScrollView
+        android:id="@+id/sideMenu"
+        android:layout_width="250dp"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_menu_panel"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_marginBottom="14dp"
+                android:letterSpacing="0.12"
+                android:text="IPTV DE"
+                android:textColor="@color/accent"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView android:id="@+id/menuHome" style="@style/MenuItem" android:text="🏠   Startseite" />
+            <TextView android:id="@+id/menuLive" style="@style/MenuItem" android:text="📺   Sender" />
+            <TextView android:id="@+id/menuGuide" style="@style/MenuItem" android:text="📅   TV-Programm" />
+            <TextView android:id="@+id/menuSearch" style="@style/MenuItem" android:text="🔍   Suche" />
+            <TextView android:id="@+id/menuMovies" style="@style/MenuItem" android:text="🎬   Filme" />
+            <TextView android:id="@+id/menuSeries" style="@style/MenuItem" android:text="🎞   Serien" />
+            <TextView android:id="@+id/menuFav" style="@style/MenuItem" android:text="⭐   Mein Inhalt" />
+            <TextView android:id="@+id/menuProfile" style="@style/MenuItem" android:text="👤   Profil" />
+            <TextView android:id="@+id/btnSettings" style="@style/MenuItem" android:text="⚙   Einstellungen" />
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>

@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0F1420</color>
-    <color name="card">#1A2133</color>
-    <color name="card_selected">#2A3656</color>
-    <color name="accent">#FFCE00</color>
-    <color name="red">#DD0000</color>
+    <!-- dunkles Blaugrau wie bei klassischen IPTV-Apps -->
+    <color name="bg">#1A1F2B</color>
+    <color name="card">#252B38</color>
+    <color name="card_selected">#2F3A4F</color>
+    <color name="chip">#3A404D</color>
+    <color name="chip_selected">#555D6E</color>
+    <color name="menu_bg">#E6121826</color>
+    <color name="menu_item">#1D3350</color>
+    <color name="menu_item_focus">#28507E</color>
+    <color name="accent">#F5C518</color>
+    <color name="red">#E53935</color>
     <color name="text">#FFFFFF</color>
-    <color name="text_dim">#A9B2C7</color>
+    <color name="text_dim">#A7AEBD</color>
 </resources>

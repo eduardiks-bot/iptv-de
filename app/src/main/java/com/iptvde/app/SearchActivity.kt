@@ -216,7 +216,7 @@ class SearchAdapter(
                 val h = holder as RowVH
                 h.title.text = item.title
                 h.entries = item.entries
-                val w = if (item.entries.firstOrNull()?.type == EntryType.LIVE) 180 else 135
+                val w = if (item.entries.firstOrNull()?.type == EntryType.LIVE) 300 else 135
                 if (h.adapter == null || h.width != w) {
                     h.width = w
                     h.adapter = EntryAdapter(prefs, { e, _ -> onEntry(e, h.entries) }, null, { Playback.tileInfo(prefs, it) }, w)

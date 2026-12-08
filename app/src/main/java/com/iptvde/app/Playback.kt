@@ -9,15 +9,33 @@ import androidx.appcompat.app.AlertDialog
 /** Gemeinsame Abspiel-Logik für alle Bildschirme. */
 object Playback {
 
-    /** Läuft der Player schon (z. B. Archiv aus dem Player heraus), wird er wiederverwendet. */
-    private fun start(ctx: Context) = ctx.startActivity(
-        Intent(ctx, PlayerActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    )
+    const val EXTRA_FROM_PLAYER = "from_player"
+
+    /**
+     * Startet den Player – oder übergibt die neue Liste an den laufenden Player,
+     * statt einen zweiten zu öffnen (z. B. Archiv aus dem Player heraus).
+     */
+    private fun start(ctx: Context) {
+        when {
+            ctx is PlayerActivity -> ctx.reloadQueue()
+            ctx is Activity && ctx.intent?.getBooleanExtra(EXTRA_FROM_PLAYER, false) == true -> ctx.finish()
+            else -> ctx.startActivity(Intent(ctx, PlayerActivity::class.java))
+        }
+    }
 
     fun playLive(ctx: Context, api: XtreamApi, lives: List<Entry>, index: Int) {
         val list = lives.filter { it.type == EntryType.LIVE }
         if (list.isEmpty()) return
+        // Einzelner Sender, der in der letzten Senderliste vorkommt: diese Liste nehmen (Umschalten bleibt möglich)
+        if (list.size == 1) {
+            val prev = PlayerQueue.lastLive
+            val i = prev.indexOfFirst { it.entry?.id == list[0].id }
+            if (i >= 0) {
+                PlayerQueue.set(prev, i, isLive = true)
+                start(ctx)
+                return
+            }
+        }
         PlayerQueue.set(list.map { PlayItem(it.name, api.urlFor(it), it) }, index, isLive = true)
         start(ctx)
     }
@@ -88,7 +106,7 @@ object Playback {
                 val cur = Epg.nowNext(e).first ?: return null
                 val now = System.currentTimeMillis()
                 val pct = if (cur.stop > cur.start) (((now - cur.start) * 100) / (cur.stop - cur.start)).toInt() else null
-                TileInfo("${EpgActivity.hm(cur.start)} ${cur.title}", pct?.coerceIn(0, 100))
+                TileInfo(cur.title, pct?.coerceIn(0, 100), time = "${EpgActivity.hm(cur.start)} – ${EpgActivity.hm(cur.stop)}")
             }
             EntryType.MOVIE, EntryType.EPISODE -> {
                 val r = prefs.resumeFor(e)
