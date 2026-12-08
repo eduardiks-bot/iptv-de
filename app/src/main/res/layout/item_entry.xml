@@ -22,6 +22,20 @@
             android:padding="2dp" />
 
         <TextView
+            android:id="@+id/archive"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="4dp"
+            android:background="#CC0F1420"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="⏪"
+            android:textColor="@color/text"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/fav"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -42,4 +56,14 @@
         android:lines="2"
         android:textColor="@color/text"
         android:textSize="14sp" />
+
+    <TextView
+        android:id="@+id/sub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/accent"
+        android:textSize="12sp"
+        android:visibility="gone" />
 </LinearLayout>

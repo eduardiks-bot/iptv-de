@@ -24,6 +24,9 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var etMovies: EditText
     private lateinit var etSeries: EditText
     private lateinit var cbHls: CheckBox
+    private lateinit var etEpg: EditText
+    private lateinit var cbHideDead: CheckBox
+    private lateinit var cbDedupe: CheckBox
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
 
@@ -40,6 +43,9 @@ class LoginActivity : AppCompatActivity() {
         etMovies = findViewById(R.id.etMovies)
         etSeries = findViewById(R.id.etSeries)
         cbHls = findViewById(R.id.cbHls)
+        etEpg = findViewById(R.id.etEpg)
+        cbHideDead = findViewById(R.id.cbHideDead)
+        cbDedupe = findViewById(R.id.cbDedupe)
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
 
@@ -50,9 +56,17 @@ class LoginActivity : AppCompatActivity() {
         etMovies.setText(prefs.movieFilter)
         etSeries.setText(prefs.seriesFilter)
         cbHls.isChecked = prefs.liveHls
+        etEpg.setText(prefs.epgUrl)
+        cbHideDead.isChecked = prefs.hideDead
+        cbDedupe.isChecked = prefs.dedupe
 
         findViewById<View>(R.id.btnApplyM3u).setOnClickListener { applyM3u() }
         findViewById<View>(R.id.btnSave).setOnClickListener { save() }
+        findViewById<View>(R.id.btnResetCheck).setOnClickListener {
+            prefs.deadIds = emptySet()
+            prefs.lastCheck = 0L
+            status.text = "Senderprüfung zurückgesetzt – alle Sender werden wieder angezeigt."
+        }
         findViewById<View>(R.id.btnDefaults).setOnClickListener {
             etLive.setText(Prefs.DEFAULT_LIVE)
             etMovies.setText(Prefs.DEFAULT_MOVIES)
@@ -101,6 +115,13 @@ class LoginActivity : AppCompatActivity() {
         prefs.movieFilter = etMovies.text.toString().trim()
         prefs.seriesFilter = etSeries.text.toString().trim()
         prefs.liveHls = cbHls.isChecked
+        prefs.hideDead = cbHideDead.isChecked
+        prefs.dedupe = cbDedupe.isChecked
+        val epg = etEpg.text.toString().trim()
+        if (epg != prefs.epgUrl) {
+            prefs.epgUrl = epg
+            Epg.reset()
+        }
         Repo.clear()
 
         progress.visibility = View.VISIBLE

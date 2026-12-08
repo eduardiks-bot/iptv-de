@@ -14,7 +14,11 @@ data class Entry(
     val name: String,
     val icon: String?,
     val categoryId: String,
-    val ext: String?
+    val ext: String?,
+    /** Tage Archiv (Timeshift) beim Anbieter, 0 = kein Archiv */
+    val archiveDays: Int = 0,
+    /** EPG-Kennung, die der Anbieter mitliefert */
+    val epgId: String? = null
 ) {
     val key: String get() = "${type.name}:$id"
 
@@ -25,6 +29,8 @@ data class Entry(
         .put("icon", icon ?: "")
         .put("cat", categoryId)
         .put("ext", ext ?: "")
+        .put("arch", archiveDays)
+        .put("epg", epgId ?: "")
 
     companion object {
         fun fromJson(o: JSONObject): Entry? = try {
@@ -34,7 +40,9 @@ data class Entry(
                 o.optString("name"),
                 o.optString("icon").ifBlank { null },
                 o.optString("cat"),
-                o.optString("ext").ifBlank { null }
+                o.optString("ext").ifBlank { null },
+                o.optInt("arch", 0),
+                o.optString("epg").ifBlank { null }
             )
         } catch (e: Exception) {
             null
@@ -42,7 +50,7 @@ data class Entry(
     }
 }
 
-data class PlayItem(val title: String, val url: String)
+data class PlayItem(val title: String, val url: String, val entry: Entry? = null)
 
 /** Wiedergabeliste, die an den Player übergeben wird (zu groß für Intent-Extras). */
 object PlayerQueue {

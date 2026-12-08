@@ -9,6 +9,7 @@ import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -27,15 +28,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
     private lateinit var search: EditText
+    private lateinit var btnCheck: TextView
     private lateinit var tabs: Map<Section, TextView>
 
     private lateinit var categoryAdapter: CategoryAdapter
     private lateinit var entryAdapter: EntryAdapter
 
     private var section = Section.LIVE
+    /** angezeigte Daten (bei Live: gefiltert und ohne Duplikate) */
     private var data: Repo.SectionData? = null
+    /** ungefilterte Live-Liste vom Server */
+    private var rawLive: Repo.SectionData? = null
     private var selectedCategory: String = ALL
     private var loadJob: Job? = null
+    private var checkJob: Job? = null
+    private var lastCount = ""
+
+    private val epgListener: () -> Unit = {
+        if (::entryAdapter.isInitialized && (section == Section.LIVE || section == Section.FAVORITES)) {
+            entryAdapter.notifyDataSetChanged()
+            if (checkJob?.isActive != true) status.text = listOf(lastCount, Epg.status).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +67,7 @@ class MainActivity : AppCompatActivity() {
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
         search = findViewById(R.id.search)
+        btnCheck = findViewById(R.id.btnCheck)
 
         tabs = mapOf(
             Section.LIVE to findViewById<TextView>(R.id.tabLive),
@@ -62,10 +77,16 @@ class MainActivity : AppCompatActivity() {
         )
         tabs.forEach { (s, v) -> v.setOnClickListener { showSection(s) }; v.focusZoom(1.04f) }
 
-        findViewById<View>(R.id.btnReload).setOnClickListener { showSection(section, force = true) }
+        findViewById<View>(R.id.btnReload).setOnClickListener {
+            if (section == Section.LIVE) lifecycleScope.launch {
+                rawLive?.let { Epg.load(applicationContext, prefs, it.entries, force = true) }
+            }
+            showSection(section, force = true)
+        }
         findViewById<View>(R.id.btnSettings).setOnClickListener {
             startActivity(Intent(this, LoginActivity::class.java))
         }
+        btnCheck.setOnClickListener { toggleCheck() }
 
         val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         categoryList.layoutManager = LinearLayoutManager(
@@ -84,7 +105,7 @@ class MainActivity : AppCompatActivity() {
             val span = (entryGrid.width / (150 * dp)).toInt().coerceAtLeast(2)
             (entryGrid.layoutManager as GridLayoutManager).spanCount = span
         }
-        entryAdapter = EntryAdapter(prefs, ::openEntry, ::toggleFavorite)
+        entryAdapter = EntryAdapter(prefs, ::openEntry, ::onLongPress, ::nowPlaying)
         entryGrid.adapter = entryAdapter
 
         search.addTextChangedListener(object : TextWatcher {
@@ -93,21 +114,40 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) = updateEntries()
         })
 
+        Epg.addListener(epgListener)
         showSection(Section.LIVE)
         tabs[Section.LIVE]?.requestFocus()
     }
 
+    override fun onDestroy() {
+        Epg.removeListener(epgListener)
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
-        if (::entryAdapter.isInitialized) {
-            if (section == Section.FAVORITES) showSection(Section.FAVORITES) else entryAdapter.refreshFavorites()
+        if (!::entryAdapter.isInitialized) return
+        when (section) {
+            Section.FAVORITES -> showSection(Section.FAVORITES)
+            Section.LIVE -> {
+                // Einstellungen könnten sich geändert haben (Filter für tote Sender / Duplikate)
+                rawLive?.let { applyLive(it, keepCategory = true) } ?: entryAdapter.refreshFavorites()
+            }
+            else -> entryAdapter.refreshFavorites()
         }
+    }
+
+    private fun nowPlaying(e: Entry): String? {
+        if (e.type != EntryType.LIVE) return null
+        val cur = Epg.nowNext(e).first ?: return null
+        return "▶ ${EpgActivity.hm(cur.start)} ${cur.title}"
     }
 
     private fun showSection(s: Section, force: Boolean = false) {
         section = s
         selectedCategory = ALL
         tabs.forEach { (key, v) -> v.isSelected = key == s }
+        btnCheck.visibility = if (s == Section.LIVE) View.VISIBLE else View.GONE
         loadJob?.cancel()
 
         if (s == Section.FAVORITES) {
@@ -135,10 +175,16 @@ class MainActivity : AppCompatActivity() {
             try {
                 val d = Repo.load(api, prefs, s, force)
                 if (section != s) return@launch
-                data = d
-                val cats = listOf(Category(ALL, "Alle")) + d.categories
-                categoryAdapter.submit(cats, ALL)
-                updateEntries()
+                if (s == Section.LIVE) {
+                    rawLive = d
+                    applyLive(d, keepCategory = false)
+                    // EPG im Hintergrund laden (eigener Job, läuft weiter beim Tab-Wechsel)
+                    lifecycleScope.launch { Epg.load(applicationContext, prefs, d.entries) }
+                } else {
+                    data = d
+                    categoryAdapter.submit(listOf(Category(ALL, "Alle")) + d.categories, ALL)
+                    updateEntries()
+                }
                 if (d.categories.isEmpty()) {
                     status.text = "Keine passenden Kategorien gefunden. Filterbegriffe in den Einstellungen prüfen."
                 }
@@ -152,7 +198,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateEntries() {
+    /** Live-Liste filtern (tote Sender, Duplikate) und anzeigen. */
+    private fun applyLive(raw: Repo.SectionData, keepCategory: Boolean) {
+        val d = Channels.process(raw, prefs)
+        data = d
+        if (!keepCategory || d.categories.none { it.id == selectedCategory }) selectedCategory = ALL
+        categoryAdapter.submit(listOf(Category(ALL, "Alle")) + d.categories, selectedCategory)
+        updateEntries(scrollTop = !keepCategory)
+    }
+
+    private fun updateEntries(scrollTop: Boolean = true) {
         val d = data ?: return
         val q = XtreamApi.norm(search.text.toString())
         var list = d.entries
@@ -167,8 +222,18 @@ class MainActivity : AppCompatActivity() {
         }
         if (selectedCategory == ALL || q.isNotEmpty()) list = list.distinctBy { it.key }
         entryAdapter.submit(list)
-        entryGrid.scrollToPosition(0)
-        status.text = "${list.size} Einträge"
+        if (scrollTop) entryGrid.scrollToPosition(0)
+        lastCount = "${list.size} Einträge"
+        if (section == Section.LIVE) {
+            val raw = rawLive?.entries?.distinctBy { it.id }?.size ?: 0
+            val shown = d.entries.distinctBy { it.id }.size
+            if (raw > shown) lastCount += " (${raw - shown} ausgeblendet)"
+            if (prefs.lastCheck == 0L) lastCount += " · Tipp: ✓ Prüfen blendet tote Sender aus"
+        }
+        if (checkJob?.isActive != true) {
+            status.text = listOf(lastCount, if (section == Section.LIVE) Epg.status else "")
+                .filter { it.isNotBlank() }.joinToString(" · ")
+        }
     }
 
     private fun openEntry(e: Entry, position: Int) {
@@ -177,7 +242,7 @@ class MainActivity : AppCompatActivity() {
                 // Alle sichtbaren Sender als Liste übergeben -> Umschalten mit Hoch/Runter
                 val lives = entryAdapter.items.filter { it.type == EntryType.LIVE }
                 val idx = lives.indexOfFirst { it.key == e.key }.coerceAtLeast(0)
-                PlayerQueue.set(lives.map { PlayItem(it.name, api.urlFor(it)) }, idx, isLive = true)
+                PlayerQueue.set(lives.map { PlayItem(it.name, api.urlFor(it), it) }, idx, isLive = true)
                 startActivity(Intent(this, PlayerActivity::class.java))
             }
             EntryType.MOVIE, EntryType.EPISODE -> {
@@ -192,6 +257,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Lange drücken: bei Sendern ein Menü (Live / Programm & Archiv / Favorit), sonst Favorit umschalten. */
+    private fun onLongPress(e: Entry) {
+        if (e.type != EntryType.LIVE) {
+            toggleFavorite(e); return
+        }
+        val favText = if (prefs.isFavorite(e)) "★ Aus Favoriten entfernen" else "☆ Zu Favoriten hinzufügen"
+        val archiveText = if (e.archiveDays > 0) "📅 Programm & Archiv (${e.archiveDays} Tage)" else "📅 Programm"
+        AlertDialog.Builder(this)
+            .setTitle(e.name)
+            .setItems(arrayOf("▶ Live ansehen", archiveText, favText)) { _, which ->
+                when (which) {
+                    0 -> openEntry(e, 0)
+                    1 -> startActivity(Intent(this, EpgActivity::class.java)
+                        .putExtra(EpgActivity.EXTRA_ENTRY, e.toJson().toString()))
+                    2 -> toggleFavorite(e)
+                }
+            }.show()
+    }
+
     private fun toggleFavorite(e: Entry) {
         if (e.type == EntryType.EPISODE) return
         val nowFav = prefs.toggleFavorite(e)
@@ -203,6 +287,34 @@ class MainActivity : AppCompatActivity() {
             updateEntries()
         } else {
             entryAdapter.refreshFavorites()
+        }
+    }
+
+    /** Senderprüfung starten bzw. abbrechen. */
+    private fun toggleCheck() {
+        if (checkJob?.isActive == true) {
+            checkJob?.cancel()
+            btnCheck.text = "✓ Prüfen"
+            status.text = "Prüfung abgebrochen."
+            return
+        }
+        val raw = rawLive ?: return
+        btnCheck.text = "✕ Stopp"
+        status.text = "Prüfe Sender … (max. ${prefs.maxConn.coerceIn(1, 3)} gleichzeitig)"
+        checkJob = lifecycleScope.launch {
+            try {
+                val (ok, bad) = Channels.check(api, prefs, raw.entries) { done, total ->
+                    runOnUiThread { status.text = "Prüfe Sender $done / $total … (✕ Stopp zum Abbrechen)" }
+                }
+                btnCheck.text = "✓ Prüfen"
+                applyLive(raw, keepCategory = true)
+                status.text = "Prüfung fertig: $ok funktionieren, $bad gehen nicht" +
+                    if (prefs.hideDead) " (ausgeblendet)." else "."
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                btnCheck.text = "✓ Prüfen"
+                applyLive(raw, keepCategory = true)
+                throw e
+            }
         }
     }
 

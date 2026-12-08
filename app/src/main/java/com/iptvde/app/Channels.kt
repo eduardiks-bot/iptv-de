@@ -1,0 +1,129 @@
+package com.iptvde.app
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Erkennt gleiche Sender in verschiedenen Qualitäten und filtert nicht funktionierende Sender. */
+object Channels {
+
+    private val superscripts = mapOf(
+        "ᶠᴴᴰ" to " fhd ", "ᵁᴴᴰ" to " uhd ", "ᴴᴰ" to " hd ", "ˢᴰ" to " sd ",
+        "ᴿᴬᵂ" to " raw ", "⁴ᴷ" to " 4k ", "ᴴᴱⱽᶜ" to " hevc "
+    )
+
+    /** Wörter, die nur die Qualität/Variante beschreiben, nicht den Sender. */
+    private val qualityTokens = setOf(
+        "hd", "fhd", "uhd", "sd", "4k", "8k", "hevc", "h265", "h264", "265", "264", "raw",
+        "fullhd", "hdr", "50fps", "60fps", "25fps", "1080p", "1080", "720p", "720", "2160p",
+        "backup", "bkp", "vip", "de", "ger", "deu", "germany", "deutschland", "eu", "multi", "audio"
+    )
+
+    /** Länder-Präfixe wie "DE: ", "|DE| ", "EU | Germany: " */
+    private val prefixRe = Regex(
+        "^\\s*\\|?\\s*(?:eu\\s*\\|\\s*germany|de|ger|deu|eu|at|ch|dach|germany)\\s*[:|\\-]\\s*"
+    )
+
+    private fun tokens(name: String): List<String> {
+        var s = name
+        superscripts.forEach { (k, v) -> s = s.replace(k, v) }
+        s = s.lowercase()
+        s = s.replace(Regex("\\[[^\\]]*\\]"), " ").replace(Regex("\\([^)]*\\)"), " ")
+        repeat(3) { s = s.replace(prefixRe, "") }
+        return s.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    }
+
+    /** "EU | Germany: Das Erste FHD" -> "daserste" */
+    fun baseName(name: String): String {
+        val t = tokens(name).filter { it !in qualityTokens }
+        return t.joinToString("")
+    }
+
+    /** Höher = bessere Wahl. HD/FHD bevorzugt, HEVC leicht abgewertet (nicht jedes Gerät kann es). */
+    fun rank(name: String): Int {
+        val t = tokens(name).toSet()
+        val base = when {
+            "fhd" in t || "fullhd" in t || "1080p" in t || "1080" in t -> 5
+            "hd" in t || "720p" in t || "720" in t -> 5
+            "uhd" in t || "4k" in t || "2160p" in t -> 3
+            "sd" in t -> 1
+            else -> 2
+        }
+        val penalty = if ("hevc" in t || "h265" in t || "265" in t || "raw" in t) 1 else 0
+        val backup = if ("backup" in t || "bkp" in t) 1 else 0
+        return base * 4 - penalty * 2 - backup
+    }
+
+    private fun groupKey(e: Entry) = baseName(e.name).ifEmpty { e.name.lowercase() }
+
+    /** Wendet "nur funktionierende" und "nur beste HD-Version" auf die Live-Liste an. */
+    fun process(data: Repo.SectionData, prefs: Prefs): Repo.SectionData {
+        val dead = prefs.deadIds
+        var entries = data.entries
+        if (prefs.hideDead && dead.isNotEmpty()) entries = entries.filter { it.id !in dead }
+
+        if (prefs.dedupe) {
+            fun score(e: Entry) = (if (e.id in dead) 0 else 1000) + rank(e.name) * 2 + (if (e.archiveDays > 0) 1 else 0)
+            val best = LinkedHashMap<String, Entry>()
+            for (e in entries) {
+                val k = groupKey(e)
+                val cur = best[k]
+                if (cur == null || score(e) > score(cur)) best[k] = e
+            }
+            // Jede Kategorie behält den Sender, zeigt aber die beste Version davon.
+            entries = entries.map { e ->
+                val w = best[groupKey(e)] ?: e
+                if (w.id == e.id) e else w.copy(categoryId = e.categoryId)
+            }.distinctBy { it.categoryId + "|" + it.id }
+        }
+        val usedCats = entries.map { it.categoryId }.toSet()
+        return Repo.SectionData(data.categories.filter { it.id in usedCats }, entries)
+    }
+
+    /**
+     * Prüft die Sender. Bei mehreren Versionen eines Senders wird von der besten (HD) abwärts
+     * geprüft, bis eine funktioniert – die schlechteren müssen dann nicht mehr getestet werden.
+     * @return Paar (funktionierend, defekt)
+     */
+    suspend fun check(
+        api: XtreamApi,
+        prefs: Prefs,
+        entries: List<Entry>,
+        progress: (done: Int, total: Int) -> Unit
+    ): Pair<Int, Int> = coroutineScope {
+        val unique = entries.distinctBy { it.id }
+        val groups: List<List<Entry>> = if (prefs.dedupe) {
+            unique.groupBy { groupKey(it) }.values.map { g -> g.sortedByDescending { rank(it.name) } }
+        } else {
+            unique.map { listOf(it) }
+        }
+        val dead = HashSet(prefs.deadIds)
+        val alive = HashSet<String>()
+        val done = AtomicInteger(0)
+        val sem = Semaphore(prefs.maxConn.coerceIn(1, 3))
+
+        groups.map { g ->
+            async(Dispatchers.IO) {
+                sem.withPermit {
+                    for (e in g) {
+                        val ok = api.probe(api.urlFor(e))
+                        synchronized(dead) {
+                            if (ok) { dead.remove(e.id); alive.add(e.id) } else dead.add(e.id)
+                        }
+                        if (ok) break
+                    }
+                }
+                progress(done.incrementAndGet(), groups.size)
+            }
+        }.awaitAll()
+
+        prefs.deadIds = dead
+        prefs.lastCheck = System.currentTimeMillis()
+        val ids = unique.map { it.id }.toSet()
+        Pair(alive.size, dead.count { it in ids })
+    }
+}

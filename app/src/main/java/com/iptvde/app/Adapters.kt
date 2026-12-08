@@ -62,7 +62,9 @@ class CategoryAdapter(
 class EntryAdapter(
     private val prefs: Prefs,
     private val onClick: (Entry, Int) -> Unit,
-    private val onLongClick: ((Entry) -> Unit)? = null
+    private val onLongClick: ((Entry) -> Unit)? = null,
+    /** Zusatzzeile, z. B. die laufende Sendung */
+    private val subtitle: ((Entry) -> String?)? = null
 ) : RecyclerView.Adapter<EntryAdapter.VH>() {
 
     var items: List<Entry> = emptyList()
@@ -73,6 +75,8 @@ class EntryAdapter(
         val image: ImageView = view.findViewById(R.id.image)
         val title: TextView = view.findViewById(R.id.title)
         val fav: TextView = view.findViewById(R.id.fav)
+        val archive: TextView = view.findViewById(R.id.archive)
+        val sub: TextView = view.findViewById(R.id.sub)
     }
 
     fun submit(list: List<Entry>) {
@@ -92,6 +96,10 @@ class EntryAdapter(
         val e = items[position]
         holder.title.text = e.name
         holder.fav.visibility = if (e.key in favKeys) View.VISIBLE else View.GONE
+        holder.archive.visibility = if (e.archiveDays > 0) View.VISIBLE else View.GONE
+        val sub = subtitle?.invoke(e)
+        holder.sub.text = sub.orEmpty()
+        holder.sub.visibility = if (sub.isNullOrBlank()) View.GONE else View.VISIBLE
         holder.image.scaleType =
             if (e.type == EntryType.LIVE) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
         if (e.icon.isNullOrBlank()) {

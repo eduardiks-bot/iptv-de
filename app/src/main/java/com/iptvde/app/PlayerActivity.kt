@@ -30,6 +30,7 @@ class PlayerActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val hideInfo = Runnable { info.visibility = View.GONE }
     private var retries = 0
+    private var triedAlt = false
     private var resumeIndex = 0
     private var resumePosition = 0L
 
@@ -91,6 +92,19 @@ class PlayerActivity : AppCompatActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 val pl = player ?: return
+                // Archiv: zweites Adressformat versuchen (/streaming/timeshift.php)
+                val curUrl = pl.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                val alt = altTimeshiftUrl(curUrl)
+                if (!PlayerQueue.isLive && alt != null && !triedAlt) {
+                    triedAlt = true
+                    val title = pl.currentMediaItem?.mediaMetadata?.title
+                    pl.setMediaItem(
+                        MediaItem.Builder().setUri(alt)
+                            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build()
+                    )
+                    pl.prepare(); pl.play()
+                    return
+                }
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW || retries < 2) {
                     retries++
                     showInfo("Verbindung wird neu aufgebaut …")
@@ -128,10 +142,26 @@ class PlayerActivity : AppCompatActivity() {
         val p = player
         val prefix = if (PlayerQueue.isLive && p != null && PlayerQueue.items.size > 1)
             "${p.currentMediaItemIndex + 1}/${PlayerQueue.items.size}  " else ""
-        info.text = if (text.startsWith("Verbindung") || text.startsWith("Wiedergabe")) text else prefix + text
+        val isStatus = text.startsWith("Verbindung") || text.startsWith("Wiedergabe")
+        var full = if (isStatus) text else prefix + text
+        if (!isStatus && PlayerQueue.isLive && p != null) {
+            PlayerQueue.items.getOrNull(p.currentMediaItemIndex)?.entry?.let { e ->
+                val (cur, next) = Epg.nowNext(e)
+                cur?.let { full += "\nJetzt: ${EpgActivity.hm(it.start)}–${EpgActivity.hm(it.stop)}  ${it.title}" }
+                next?.let { full += "\nDanach: ${EpgActivity.hm(it.start)}  ${it.title}" }
+            }
+        }
+        info.text = full
         info.visibility = View.VISIBLE
         handler.removeCallbacks(hideInfo)
         handler.postDelayed(hideInfo, ms)
+    }
+
+    /** /timeshift/u/p/dauer/start/id.ts  ->  /streaming/timeshift.php?username=…&password=…&stream=…&start=…&duration=… */
+    private fun altTimeshiftUrl(url: String): String? {
+        val m = Regex("^(https?://[^/]+)/timeshift/([^/]+)/([^/]+)/(\\d+)/([^/]+)/(\\d+)\\.\\w+$").find(url) ?: return null
+        val (base, u, p, dur, start, id) = m.destructured
+        return "$base/streaming/timeshift.php?username=$u&password=$p&stream=$id&start=$start&duration=$dur"
     }
 
     /** Senderwechsel mit Hoch/Runter bzw. Kanal +/− (wenn die Steuerleiste ausgeblendet ist). */

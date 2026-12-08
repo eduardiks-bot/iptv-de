@@ -1,19 +1,22 @@
 package com.iptvde.app
 
 import android.net.Uri
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class XtreamApi(private val prefs: Prefs) {
 
@@ -27,31 +30,7 @@ class XtreamApi(private val prefs: Prefs) {
             if (action != null) append("&action=").append(action)
             append(extra)
         }
-        var conn = URL(url).openConnection() as HttpURLConnection
-        var redirects = 0
-        while (true) {
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 90_000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", USER_AGENT)
-            val code = conn.responseCode
-            // Weiterleitungen zwischen http und https manuell folgen
-            if (code in 301..308 && redirects < 5) {
-                val loc = conn.getHeaderField("Location") ?: break
-                conn.disconnect()
-                conn = URL(URL(url), loc).openConnection() as HttpURLConnection
-                redirects++
-                continue
-            }
-            break
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("Server antwortet mit HTTP $code")
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
+        Net.getText(url)
     }
 
     private fun parseArray(text: String): JSONArray {
@@ -64,10 +43,18 @@ class XtreamApi(private val prefs: Prefs) {
         return optString(key, "").ifBlank { null }
     }
 
+    /** Prüft die Zugangsdaten und merkt sich Zeitzone und erlaubte Verbindungen des Servers. */
     suspend fun login(): Boolean {
         val o = JSONObject(get(null))
         val ui = o.optJSONObject("user_info") ?: return false
-        return ui.optInt("auth", 0) == 1
+        val ok = ui.optInt("auth", 0) == 1
+        if (ok) {
+            ui.optString("max_connections").toIntOrNull()?.let { if (it > 0) prefs.maxConn = it }
+            o.optJSONObject("server_info")?.optString("timezone")?.takeIf { it.isNotBlank() }?.let {
+                prefs.serverTz = it
+            }
+        }
+        return ok
     }
 
     private suspend fun categories(kind: String): List<Category> {
@@ -89,10 +76,16 @@ class XtreamApi(private val prefs: Prefs) {
         return (0 until arr.length()).mapNotNull {
             val o = arr.optJSONObject(it) ?: return@mapNotNull null
             when (section) {
-                Section.LIVE -> Entry(
-                    EntryType.LIVE, o.str("stream_id") ?: return@mapNotNull null,
-                    o.str("name") ?: "?", o.str("stream_icon"), categoryId, null
-                )
+                Section.LIVE -> {
+                    val hasArchive = o.optString("tv_archive") == "1"
+                    val days = o.optString("tv_archive_duration").toIntOrNull() ?: 0
+                    Entry(
+                        EntryType.LIVE, o.str("stream_id") ?: return@mapNotNull null,
+                        o.str("name") ?: "?", o.str("stream_icon"), categoryId, null,
+                        archiveDays = if (hasArchive) days.coerceAtLeast(1) else 0,
+                        epgId = o.str("epg_channel_id")
+                    )
+                }
                 Section.MOVIES -> Entry(
                     EntryType.MOVIE, o.str("stream_id") ?: return@mapNotNull null,
                     o.str("name") ?: "?", o.str("stream_icon"), categoryId,
@@ -132,6 +125,7 @@ class XtreamApi(private val prefs: Prefs) {
     suspend fun seriesInfo(seriesId: String): Map<Int, List<Entry>> {
         val o = JSONObject(get("get_series_info", "&series_id=${enc(seriesId)}"))
         val result = sortedMapOf<Int, MutableList<Entry>>()
+        val order = HashMap<String, Int>()
 
         fun addEpisode(seasonFallback: Int, e: JSONObject) {
             val id = e.str("id") ?: return
@@ -140,6 +134,7 @@ class XtreamApi(private val prefs: Prefs) {
             val title = e.str("title") ?: "Folge"
             val name = if (num != null) "Folge $num · $title" else title
             val img = e.optJSONObject("info")?.str("movie_image")
+            order[id] = num ?: 0
             result.getOrPut(season) { mutableListOf() }
                 .add(Entry(EntryType.EPISODE, id, name, img, season.toString(), e.str("container_extension")))
         }
@@ -157,10 +152,71 @@ class XtreamApi(private val prefs: Prefs) {
                 }
             }
         }
-        result.values.forEach { list ->
-            list.sortBy { it.name.substringAfter("Folge ").substringBefore(" ").toIntOrNull() ?: 0 }
-        }
+        result.values.forEach { list -> list.sortBy { order[it.id] ?: 0 } }
         return result
+    }
+
+    /** Programm des Anbieters für einen Sender (mit Archiv-Kennzeichen). Ersatz, wenn das externe EPG nichts hat. */
+    suspend fun providerEpg(streamId: String): List<Epg.Programme> {
+        val text = get("get_simple_data_table", "&stream_id=${enc(streamId)}").trim()
+        if (!text.startsWith("{")) return emptyList()
+        val arr = JSONObject(text).optJSONArray("epg_listings") ?: return emptyList()
+        fun b64(s: String?): String {
+            if (s.isNullOrBlank()) return ""
+            return try {
+                String(Base64.decode(s, Base64.DEFAULT), Charsets.UTF_8)
+            } catch (e: Exception) {
+                s
+            }
+        }
+        return (0 until arr.length()).mapNotNull {
+            val p = arr.optJSONObject(it) ?: return@mapNotNull null
+            val start = p.optString("start_timestamp").toLongOrNull() ?: return@mapNotNull null
+            val stop = p.optString("stop_timestamp").toLongOrNull() ?: return@mapNotNull null
+            Epg.Programme(
+                start * 1000, stop * 1000, b64(p.str("title")).ifBlank { "Sendung" },
+                b64(p.str("description")).ifBlank { null },
+                archive = p.optString("has_archive") == "1"
+            )
+        }.sortedBy { it.start }
+    }
+
+    /**
+     * Testet, ob ein Sender wirklich Daten liefert.
+     * Ein zweiter Versuch fängt kurze Aussetzer ab.
+     */
+    suspend fun probe(url: String): Boolean = withContext(Dispatchers.IO) {
+        repeat(2) { attempt ->
+            if (probeOnce(url)) return@withContext true
+            if (attempt == 0) delay(700)
+        }
+        false
+    }
+
+    private fun probeOnce(url: String): Boolean {
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            conn = Net.open(url, connectTimeout = 7_000, readTimeout = 7_000)
+            if (conn.responseCode !in 200..299) return false
+            val buf = ByteArray(4096)
+            var total = 0
+            conn.inputStream.use { input ->
+                while (total < buf.size) {
+                    val n = input.read(buf, total, buf.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+            }
+            if (url.endsWith(".m3u8")) {
+                String(buf, 0, total).contains("#EXTM3U")
+            } else {
+                total >= 376 // mindestens zwei TS-Pakete
+            }
+        } catch (e: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     // ---------- Stream-Adressen ----------
@@ -175,8 +231,17 @@ class XtreamApi(private val prefs: Prefs) {
         EntryType.SERIES -> ""
     }
 
+    /** Adresse einer vergangenen Sendung aus dem Archiv (Xtream-Timeshift). */
+    fun archiveUrl(e: Entry, startMillis: Long, stopMillis: Long): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone(prefs.serverTz)
+        }
+        val minutes = ((stopMillis - startMillis) / 60_000L).toInt().coerceAtLeast(1) + 5
+        return "${prefs.server}/timeshift/$u/$p/$minutes/${fmt.format(Date(startMillis))}/${e.id}.ts"
+    }
+
     companion object {
-        const val USER_AGENT = "IPTV-DE/1.0"
+        const val USER_AGENT = Net.USER_AGENT
 
         /** Kleinschreibung, Leerzeichen entfernt: "EU|Germany" == "eu | germany" */
         fun norm(s: String) = s.lowercase().replace(Regex("\\s+"), "")

@@ -29,6 +29,7 @@
             android:imeOptions="actionSearch"
             android:inputType="text" />
 
+        <TextView android:id="@+id/btnCheck" style="@style/Tab" android:text="✓ Prüfen" />
         <TextView android:id="@+id/btnReload" style="@style/Tab" android:text="⟳" />
         <TextView android:id="@+id/btnSettings" style="@style/Tab" android:layout_marginEnd="0dp" android:text="⚙" />
     </LinearLayout>

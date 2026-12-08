@@ -8,6 +8,8 @@ class Prefs(context: Context) {
 
     private fun str(key: String, def: String = "") = sp.getString(key, def) ?: def
     private fun put(key: String, value: String) = sp.edit().putString(key, value).apply()
+    private fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
+    private fun putBool(key: String, value: Boolean) = sp.edit().putBoolean(key, value).apply()
 
     var server: String
         get() = str("server")
@@ -31,8 +33,37 @@ class Prefs(context: Context) {
         set(v) = put("seriesFilter", v)
 
     var liveHls: Boolean
-        get() = sp.getBoolean("liveHls", false)
-        set(v) = sp.edit().putBoolean("liveHls", v).apply()
+        get() = bool("liveHls", false)
+        set(v) = putBool("liveHls", v)
+
+    // ---------- EPG ----------
+    var epgUrl: String
+        get() = str("epgUrl", DEFAULT_EPG)
+        set(v) = put("epgUrl", v)
+
+    // ---------- Senderprüfung / Duplikate ----------
+    var hideDead: Boolean
+        get() = bool("hideDead", true)
+        set(v) = putBool("hideDead", v)
+    var dedupe: Boolean
+        get() = bool("dedupe", true)
+        set(v) = putBool("dedupe", v)
+
+    /** Stream-IDs, die bei der letzten Prüfung nicht funktioniert haben. */
+    var deadIds: Set<String>
+        get() = HashSet(sp.getStringSet("deadIds", emptySet()) ?: emptySet())
+        set(v) = sp.edit().putStringSet("deadIds", HashSet(v)).apply()
+    var lastCheck: Long
+        get() = sp.getLong("lastCheck", 0L)
+        set(v) = sp.edit().putLong("lastCheck", v).apply()
+
+    // ---------- vom Server gelesen ----------
+    var serverTz: String
+        get() = str("serverTz", "Europe/Berlin")
+        set(v) = put("serverTz", v)
+    var maxConn: Int
+        get() = sp.getInt("maxConn", 1)
+        set(v) = sp.edit().putInt("maxConn", v).apply()
 
     val isConfigured: Boolean
         get() = server.isNotBlank() && user.isNotBlank() && pass.isNotBlank()
@@ -69,5 +100,6 @@ class Prefs(context: Context) {
         const val DEFAULT_LIVE = "EU | Germany"
         const val DEFAULT_MOVIES = "[DE]"
         const val DEFAULT_SERIES = "[GE]"
+        const val DEFAULT_EPG = "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz"
     }
 }
