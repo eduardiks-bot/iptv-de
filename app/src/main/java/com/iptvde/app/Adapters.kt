@@ -137,7 +137,6 @@ class EntryAdapter(
             holder.image.setImageResource(R.drawable.placeholder)
         } else {
             holder.image.load(e.icon) {
-                crossfade(true)
                 placeholder(R.drawable.placeholder)
                 error(R.drawable.placeholder)
             }
@@ -219,8 +218,12 @@ class HomeAdapter(
             HeroVH(inf.inflate(R.layout.item_home_hero, parent, false))
         } else {
             val vh = RowVH(inf.inflate(R.layout.item_home_row, parent, false))
-            vh.list.layoutManager = LinearLayoutManager(parent.context, RecyclerView.HORIZONTAL, false)
+            vh.list.layoutManager = LinearLayoutManager(parent.context, RecyclerView.HORIZONTAL, false).apply {
+                initialPrefetchItemCount = 6   // nächste Kacheln schon vorbereiten -> flüssiger
+            }
             vh.list.setRecycledViewPool(pool)
+            vh.list.setHasFixedSize(true)
+            vh.list.setItemViewCacheSize(10)
             vh
         }
     }

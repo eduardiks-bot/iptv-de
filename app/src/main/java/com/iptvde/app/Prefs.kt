@@ -51,9 +51,10 @@ class Prefs(context: Context) {
     var dedupe: Boolean
         get() = bool("dedupe", true)
         set(v) = putBool("dedupe", v)
+    /** Automatische Prüfung – standardmäßig AUS, weil sie bei 1-Verbindungs-Zugängen andere Geräte blockiert */
     var autoCheck: Boolean
-        get() = bool("autoCheck", true)
-        set(v) = putBool("autoCheck", v)
+        get() = bool("autoCheck2", false)
+        set(v) = putBool("autoCheck2", v)
 
     /** Selbst ausgeblendete Sender: Gruppenschlüssel -> Anzeigename */
     fun hiddenChannels(): Map<String, String> {

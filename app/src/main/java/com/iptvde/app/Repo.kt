@@ -23,12 +23,17 @@ object Repo {
     fun clearMemory() = cache.clear()
 
     /** Anzeigenamen von Kategorien und Einträgen bereinigen ("DE| " usw.). */
-    private fun cleaned(d: SectionData, prefs: Prefs): SectionData {
+    private suspend fun cleaned(d: SectionData, prefs: Prefs): SectionData = withContext(Dispatchers.Default) {
         val extra = prefs.nameStripList
-        return SectionData(
-            d.categories.map { it.copy(name = Channels.cleanName(it.name, extra)) },
-            d.entries.map { it.copy(name = Channels.cleanName(it.name, extra)) }
+        val names = HashMap<String, String>() // gleiche Namen nur einmal bereinigen
+        fun c(n: String) = names.getOrPut(n) { Channels.cleanName(n, extra) }
+        val result = SectionData(
+            d.categories.map { it.copy(name = c(it.name)) },
+            d.entries.map { it.copy(name = c(it.name)) }
         )
+        // Gruppierung für Duplikate schon jetzt im Hintergrund vorberechnen
+        result.entries.forEach { if (it.type == EntryType.LIVE) { Channels.baseName(it.name); Channels.rank(it.name) } }
+        result
     }
 
     fun clear(context: Context) {

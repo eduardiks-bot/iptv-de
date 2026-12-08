@@ -38,14 +38,19 @@ object Channels {
         return s.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
     }
 
+    // Zwischenspeicher: dieselben Namen werden sehr oft berechnet (tausende Sender)
+    private val baseCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val rankCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     /** "EU | Germany: Das Erste FHD" -> "daserste" */
-    fun baseName(name: String): String {
-        val t = tokens(name).filter { it !in qualityTokens }
-        return t.joinToString("")
+    fun baseName(name: String): String = baseCache.getOrPut(name) {
+        tokens(name).filter { it !in qualityTokens }.joinToString("")
     }
 
     /** Höher = bessere Wahl. HD/FHD bevorzugt, HEVC leicht abgewertet (nicht jedes Gerät kann es). */
-    fun rank(name: String): Int {
+    fun rank(name: String): Int = rankCache.getOrPut(name) { rankUncached(name) }
+
+    private fun rankUncached(name: String): Int {
         val t = tokens(name).toSet()
         val base = when {
             "fhd" in t || "fullhd" in t || "1080p" in t || "1080" in t -> 5
@@ -81,7 +86,21 @@ object Channels {
     }
 
     /** Wendet "nur funktionierende" und "nur beste HD-Version" auf die Live-Liste an. */
+    @Volatile private var lastInput: Repo.SectionData? = null
+    @Volatile private var lastKey: String? = null
+    @Volatile private var lastOutput: Repo.SectionData? = null
+
+    /** Ergebnis wiederverwenden, solange sich Liste und Einstellungen nicht geändert haben. */
     fun process(data: Repo.SectionData, prefs: Prefs): Repo.SectionData {
+        val key = "${prefs.hideDead}|${prefs.dedupe}|${prefs.deadIds.hashCode()}|${prefs.hiddenChannels().keys.hashCode()}"
+        val cached = lastOutput
+        if (cached != null && lastInput === data && lastKey == key) return cached
+        return processUncached(data, prefs).also {
+            lastInput = data; lastKey = key; lastOutput = it
+        }
+    }
+
+    private fun processUncached(data: Repo.SectionData, prefs: Prefs): Repo.SectionData {
         val dead = prefs.deadIds
         var entries = data.entries
         val hidden = prefs.hiddenChannels().keys

@@ -135,7 +135,7 @@
             android:layout_height="wrap_content"
             android:buttonTint="@color/accent"
             android:focusable="true"
-            android:text="Sender automatisch einmal am Tag prüfen (pausiert, während du schaust)"
+            android:text="Sender automatisch einmal am Tag prüfen – nur bei Zugängen mit 2+ Verbindungen, nur solange die App offen ist"
             android:textColor="@color/text" />
 
         <CheckBox

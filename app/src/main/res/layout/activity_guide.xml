@@ -3,7 +3,10 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingStart="@dimen/screen_pad_h"
+    android:paddingTop="@dimen/screen_pad_v"
+    android:paddingEnd="@dimen/screen_pad_h"
+    android:paddingBottom="@dimen/screen_pad_v">
 
     <LinearLayout
         android:layout_width="match_parent"

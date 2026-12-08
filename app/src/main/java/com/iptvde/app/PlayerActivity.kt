@@ -23,6 +23,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -148,8 +149,19 @@ class PlayerActivity : AppCompatActivity() {
             .setUserAgent(XtreamApi.USER_AGENT)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
+        // Kleinerer Startpuffer: Sender starten und wechseln schneller
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000,  // min. Puffer
+                50_000,  // max. Puffer
+                if (isLive) 1_200 else 2_000,  // so viel vor dem Start
+                3_000    // nach einem Hänger
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
         val p = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            .setLoadControl(loadControl)
             .build()
         player = p
         playerView.player = p

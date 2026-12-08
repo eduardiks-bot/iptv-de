@@ -80,7 +80,7 @@
         android:ellipsize="end"
         android:lines="2"
         android:textColor="@color/text"
-        android:textSize="14sp" />
+        android:textSize="@dimen/tile_title" />
 
     <TextView
         android:id="@+id/sub"

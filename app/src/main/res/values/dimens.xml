@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Ränder am Bildschirmrand -->
+    <dimen name="screen_pad_h">16dp</dimen>
+    <dimen name="screen_pad_v">10dp</dimen>
+    <dimen name="row_title">18sp</dimen>
+    <dimen name="card_title">17sp</dimen>
+    <dimen name="card_text">13sp</dimen>
+    <dimen name="tile_title">14sp</dimen>
+</resources>

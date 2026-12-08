@@ -9,10 +9,10 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:paddingStart="16dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="6dp">
+        android:paddingStart="@dimen/screen_pad_h"
+        android:paddingTop="@dimen/screen_pad_v"
+        android:paddingEnd="@dimen/screen_pad_h"
+        android:paddingBottom="@dimen/screen_pad_v">
 
         <!-- Kopfzeile: Menü · Logo · Suche · Profil -->
         <LinearLayout

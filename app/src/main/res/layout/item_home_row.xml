@@ -11,7 +11,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="6dp"
         android:textColor="@color/text"
-        android:textSize="18sp"
+        android:textSize="@dimen/row_title"
         android:textStyle="bold" />
 
     <androidx.recyclerview.widget.RecyclerView

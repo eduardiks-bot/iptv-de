@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var loadJob: Job? = null
     private var checkJob: Job? = null
     private var checkIsAuto = false
+    private var checkConfirmed = false
     private var lastCount = ""
     private var autoStarted = false
     private val liveMutex = Mutex()
@@ -73,10 +74,15 @@ class MainActivity : AppCompatActivity() {
 
     private val epgListener: () -> Unit = {
         if (::entryAdapter.isInitialized) {
-            if (section == Section.HOME) homeAdapter.refreshTiles() else entryAdapter.notifyDataSetChanged()
+            // Kacheln nur neu zeichnen, wenn das EPG fertig ist (sonst springt auf dem TV der Fokus)
+            if (Epg.status.startsWith("EPG:")) {
+                if (section == Section.HOME) homeAdapter.refreshTiles() else entryAdapter.notifyItemRangeChanged(0, entryAdapter.itemCount)
+            }
             if (checkJob?.isActive != true) showStatus()
         }
     }
+    private var tv = false
+    private var firstFocusDone = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,6 +94,7 @@ class MainActivity : AppCompatActivity() {
         }
         api = XtreamApi(prefs)
         setContentView(R.layout.activity_main)
+        tv = isTv()
 
         browse = findViewById(R.id.browse)
         homeList = findViewById(R.id.homeList)
@@ -170,6 +177,9 @@ class MainActivity : AppCompatActivity() {
         entryGrid.layoutManager = grid
         entryAdapter = EntryAdapter(prefs, ::openEntry, ::onLongPress, ::tileInfo, numbered = true)
         entryGrid.adapter = entryAdapter
+        entryGrid.setHasFixedSize(true)
+        entryGrid.setItemViewCacheSize(24)
+        homeList.setItemViewCacheSize(8)
         // Raster in 150-dp-Spalten; Senderkarten sind doppelt so breit
         grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int): Int {
@@ -196,6 +206,20 @@ class MainActivity : AppCompatActivity() {
         // Sender im Hintergrund laden: EPG, letzter Sender, automatische Prüfung
         lifecycleScope.launch { ensureLive(autoStart = wantAutoStart) }
         checkForUpdate()
+    }
+
+    /**
+     * App nicht mehr sichtbar: Senderprüfung sofort stoppen.
+     * Sonst belegt sie im Hintergrund die (oft einzige) erlaubte Verbindung,
+     * und auf anderen Geräten (z. B. dem TV) startet kein Sender mehr.
+     */
+    override fun onStop() {
+        super.onStop()
+        if (checkJob?.isActive == true && !PlayerActivity.active) {
+            checkJob?.cancel()
+            btnCheck.text = "✓ Prüfen"
+            status.text = "Senderprüfung abgebrochen (App war im Hintergrund)."
+        }
     }
 
     override fun onDestroy() {
@@ -263,7 +287,8 @@ class MainActivity : AppCompatActivity() {
         btnCheck.visibility = if (s == Section.LIVE) View.VISIBLE else View.GONE
         btnSort.visibility = if (s == Section.MOVIES || s == Section.SERIES) View.VISIBLE else View.GONE
         updateSortButton()
-        search.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
+        // Auf dem TV ist Tippen mühsam: dort über 🔍 (eigene Suche) statt Suchfeld
+        search.visibility = if (s == Section.HOME || tv) View.GONE else View.VISIBLE
         homeList.visibility = if (s == Section.HOME) View.VISIBLE else View.GONE
         browse.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
         loadJob?.cancel()
@@ -389,6 +414,11 @@ class MainActivity : AppCompatActivity() {
 
         homeAdapter.submit(rows)
         if (rows.isNotEmpty()) progress.visibility = View.GONE
+        // TV: Fokus direkt auf den ersten Inhalt statt auf Knöpfe
+        if (!firstFocusDone && rows.isNotEmpty()) {
+            firstFocusDone = true
+            homeList.post { homeList.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        }
     }
 
     private fun onHomeClick(e: Entry, row: List<Entry>, rowId: String) {
@@ -594,6 +624,16 @@ class MainActivity : AppCompatActivity() {
 
     // ===================== Seitenmenü =====================
 
+    /** Nächste RecyclerView über einer Ansicht (Raster, Reihe der Startseite, Kategorien). */
+    private fun parentRecycler(v: View): RecyclerView? {
+        var p = v.parent
+        while (p is View) {
+            if (p is RecyclerView) return p
+            p = p.parent
+        }
+        return null
+    }
+
     private fun menuOpen() = ::sideMenu.isInitialized && sideMenu.visibility == View.VISIBLE
 
     private fun openMenu() {
@@ -616,6 +656,17 @@ class MainActivity : AppCompatActivity() {
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (menuOpen()) closeMenu() else openMenu()
             return true
+        }
+        // Ganz links im Inhalt nach links drücken = Menü öffnen (wie bei TV-Apps üblich)
+        if (!menuOpen() && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            val cur = currentFocus
+            val list = cur?.let { parentRecycler(it) }
+            if (cur != null && list != null) {
+                val next = cur.focusSearch(View.FOCUS_LEFT)
+                if (next == null || parentRecycler(next) !== list) {
+                    openMenu(); return true
+                }
+            }
         }
         // Im Menü nach rechts = Menü schließen
         if (menuOpen() && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
@@ -687,7 +738,8 @@ class MainActivity : AppCompatActivity() {
     // ===================== Senderprüfung =====================
 
     private fun maybeAutoCheck() {
-        if (!prefs.autoCheck || checkJob?.isActive == true) return
+        // Nur bei Zugängen mit mehreren erlaubten Verbindungen, sonst würde die Prüfung andere Geräte blockieren
+        if (!prefs.autoCheck || prefs.maxConn < 2 || checkJob?.isActive == true) return
         if (System.currentTimeMillis() - prefs.lastCheck < 24L * 3600 * 1000) return
         toggleCheck(auto = true)
     }
@@ -702,6 +754,19 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val raw = rawLive ?: return
+        if (!auto && !checkConfirmed) {
+            AlertDialog.Builder(this)
+                .setTitle("Sender prüfen?")
+                .setMessage("Die Prüfung testet jeden Sender kurz und dauert einige Minuten.\n\n" +
+                    "Wichtig: Dein Zugang erlaubt ${prefs.maxConn} gleichzeitige Verbindung(en). " +
+                    "Während der Prüfung läuft auf anderen Geräten (z. B. dem TV) eventuell nichts. " +
+                    "Lass die App dabei geöffnet – im Hintergrund wird die Prüfung abgebrochen.")
+                .setPositiveButton("Prüfen") { _, _ -> checkConfirmed = true; toggleCheck(auto = false) }
+                .setNegativeButton("Abbrechen", null)
+                .show()
+            return
+        }
+        checkConfirmed = false
         checkIsAuto = auto
         btnCheck.text = "✕ Stopp"
         if (!auto || section == Section.LIVE) status.text = "Prüfe Sender …"
