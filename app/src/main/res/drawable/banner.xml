@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android-TV-Banner (320x180) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#0F1420" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#000000" android:pathData="M0,150h320v10h-320z" />
+    <path android:fillColor="#DD0000" android:pathData="M0,160h320v10h-320z" />
+    <path android:fillColor="#FFCE00" android:pathData="M0,170h320v10h-320z" />
+    <!-- Fernseher -->
+    <path android:fillColor="#FFFFFF" android:pathData="M110,30h100v70h-100z" />
+    <path android:fillColor="#1A2133" android:pathData="M116,36h88v58h-88z" />
+    <path android:fillColor="#FFCE00" android:pathData="M148,48l30,17l-30,17z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M140,106h40v6h-40z" />
+</vector>
