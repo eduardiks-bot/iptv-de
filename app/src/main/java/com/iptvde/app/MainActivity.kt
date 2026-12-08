@@ -9,6 +9,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewParent
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ProgressBar
@@ -626,8 +627,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Nächste RecyclerView über einer Ansicht (Raster, Reihe der Startseite, Kategorien). */
     private fun parentRecycler(v: View): RecyclerView? {
-        var p = v.parent
-        while (p is View) {
+        var p: ViewParent? = v.parent
+        while (p != null) {
             if (p is RecyclerView) return p
             p = p.parent
         }
