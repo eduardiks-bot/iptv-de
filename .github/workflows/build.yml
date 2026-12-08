@@ -19,8 +19,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
@@ -28,8 +26,11 @@ jobs:
       - name: APK bauen
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: APK umbenennen
-        run: cp app/build/outputs/apk/release/app-release.apk IPTV-DE.apk
+      - name: APK umbenennen und Versionsdatei schreiben
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk IPTV-DE.apk
+          echo "{\"versionCode\": $((100 + GITHUB_RUN_NUMBER)), \"versionName\": \"1.2.${GITHUB_RUN_NUMBER}\"}" > version.json
+          cat version.json
 
       - name: Als Download im Actions-Lauf ablegen
         uses: actions/upload-artifact@v4
@@ -43,5 +44,7 @@ jobs:
           tag_name: latest
           name: Neueste Version
           body: Automatisch gebaut aus ${{ github.sha }}
-          files: IPTV-DE.apk
+          files: |
+            IPTV-DE.apk
+            version.json
           make_latest: true
