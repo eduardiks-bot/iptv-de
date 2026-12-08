@@ -1,14 +1,11 @@
 package com.iptvde.app
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -80,39 +77,9 @@ class EpgActivity : AppCompatActivity() {
         }
     }
 
-    private fun canPlayArchive(p: Epg.Programme, now: Long): Boolean {
-        if (entry.archiveDays <= 0 || p.archive == false) return false
-        return p.start >= now - entry.archiveDays * 24L * 3600 * 1000
-    }
+    private fun onProgramme(p: Epg.Programme) = Playback.onProgramme(this, api, entry, p) { playLive() }
 
-    private fun onProgramme(p: Epg.Programme) {
-        val now = System.currentTimeMillis()
-        when {
-            p.start > now -> Toast.makeText(this, "Läuft erst um ${hm(p.start)} Uhr", Toast.LENGTH_SHORT).show()
-            p.stop > now -> {
-                if (canPlayArchive(p, now)) {
-                    AlertDialog.Builder(this)
-                        .setTitle(p.title)
-                        .setItems(arrayOf("▶ Live ansehen", "⏪ Von Anfang an (Archiv)")) { _, which ->
-                            if (which == 0) playLive() else playArchive(p)
-                        }.show()
-                } else playLive()
-            }
-            canPlayArchive(p, now) -> playArchive(p)
-            else -> Toast.makeText(this, "Für diese Sendung gibt es kein Archiv", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun playLive() {
-        PlayerQueue.set(listOf(PlayItem(entry.name, api.urlFor(entry), entry)), 0, isLive = true)
-        startActivity(Intent(this, PlayerActivity::class.java))
-    }
-
-    private fun playArchive(p: Epg.Programme) {
-        val title = "⏪ ${p.title} (${dayHm(p.start)})"
-        PlayerQueue.set(listOf(PlayItem(title, api.archiveUrl(entry, p.start, p.stop))), 0, isLive = false)
-        startActivity(Intent(this, PlayerActivity::class.java))
-    }
+    private fun playLive() = Playback.playLive(this, api, listOf(entry), 0)
 
     companion object {
         const val EXTRA_ENTRY = "entry"

@@ -18,12 +18,45 @@
         android:layout_gravity="top|start"
         android:layout_margin="24dp"
         android:background="#CC0F1420"
+        android:maxWidth="640dp"
         android:paddingStart="16dp"
         android:paddingTop="10dp"
         android:paddingEnd="16dp"
         android:paddingBottom="10dp"
         android:textColor="@color/text"
-        android:textSize="18sp"
-        android:textStyle="bold"
+        android:textSize="17sp"
         android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/btnPanel"
+        style="@style/Tab"
+        android:layout_gravity="top|end"
+        android:layout_margin="20dp"
+        android:text="☰ Sender"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/panel"
+        android:layout_width="340dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="#F00F1420"
+        android:orientation="vertical"
+        android:padding="10dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:text="Sender  ·  Zurück = schließen"
+            android:textColor="@color/text_dim"
+            android:textSize="13sp" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/panelList"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
 </FrameLayout>

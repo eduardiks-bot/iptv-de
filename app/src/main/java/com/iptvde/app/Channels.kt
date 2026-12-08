@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicInteger
@@ -110,6 +111,8 @@ object Channels {
             async(Dispatchers.IO) {
                 sem.withPermit {
                     for (e in g) {
+                        // Während im Player etwas läuft, nicht prüfen (Anbieter erlauben oft nur 1 Verbindung)
+                        while (PlayerActivity.active) delay(3000)
                         val ok = api.probe(api.urlFor(e))
                         synchronized(dead) {
                             if (ok) { dead.remove(e.id); alive.add(e.id) } else dead.add(e.id)

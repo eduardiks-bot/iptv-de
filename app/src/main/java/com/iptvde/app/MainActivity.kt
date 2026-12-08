@@ -2,10 +2,15 @@ package com.iptvde.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -15,26 +20,34 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var api: XtreamApi
 
+    private lateinit var browse: View
+    private lateinit var homeList: RecyclerView
     private lateinit var categoryList: RecyclerView
     private lateinit var entryGrid: RecyclerView
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var btnCheck: TextView
+    private lateinit var btnProfile: TextView
     private lateinit var tabs: Map<Section, TextView>
 
+    private lateinit var homeAdapter: HomeAdapter
     private lateinit var categoryAdapter: CategoryAdapter
     private lateinit var entryAdapter: EntryAdapter
 
-    private var section = Section.LIVE
+    private var section = Section.HOME
     /** angezeigte Daten (bei Live: gefiltert und ohne Duplikate) */
     private var data: Repo.SectionData? = null
     /** ungefilterte Live-Liste vom Server */
@@ -42,12 +55,22 @@ class MainActivity : AppCompatActivity() {
     private var selectedCategory: String = ALL
     private var loadJob: Job? = null
     private var checkJob: Job? = null
+    private var checkIsAuto = false
     private var lastCount = ""
+    private var autoStarted = false
+    private val liveMutex = Mutex()
+
+    private var heroEntry: Entry? = null
+    private var heroDetails: XtreamApi.Details? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var numberBuffer = ""
+    private val numberRun = Runnable { jumpToNumber() }
 
     private val epgListener: () -> Unit = {
-        if (::entryAdapter.isInitialized && (section == Section.LIVE || section == Section.FAVORITES)) {
-            entryAdapter.notifyDataSetChanged()
-            if (checkJob?.isActive != true) status.text = listOf(lastCount, Epg.status).filter { it.isNotBlank() }.joinToString(" · ")
+        if (::entryAdapter.isInitialized) {
+            if (section == Section.HOME) homeAdapter.refreshTiles() else entryAdapter.notifyDataSetChanged()
+            if (checkJob?.isActive != true) showStatus()
         }
     }
 
@@ -62,32 +85,48 @@ class MainActivity : AppCompatActivity() {
         api = XtreamApi(prefs)
         setContentView(R.layout.activity_main)
 
+        browse = findViewById(R.id.browse)
+        homeList = findViewById(R.id.homeList)
         categoryList = findViewById(R.id.categoryList)
         entryGrid = findViewById(R.id.entryGrid)
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
         search = findViewById(R.id.search)
         btnCheck = findViewById(R.id.btnCheck)
+        btnProfile = findViewById(R.id.btnProfile)
 
         tabs = mapOf(
+            Section.HOME to findViewById<TextView>(R.id.tabHome),
             Section.LIVE to findViewById<TextView>(R.id.tabLive),
             Section.MOVIES to findViewById<TextView>(R.id.tabMovies),
             Section.SERIES to findViewById<TextView>(R.id.tabSeries),
             Section.FAVORITES to findViewById<TextView>(R.id.tabFav)
         )
         tabs.forEach { (s, v) -> v.setOnClickListener { showSection(s) }; v.focusZoom(1.04f) }
+        findViewById<TextView>(R.id.tabGuide).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, GuideActivity::class.java)) }
+            focusZoom(1.04f)
+        }
 
         findViewById<View>(R.id.btnReload).setOnClickListener {
-            if (section == Section.LIVE) lifecycleScope.launch {
-                rawLive?.let { Epg.load(applicationContext, prefs, it.entries, force = true) }
+            if (section == Section.LIVE || section == Section.HOME) {
+                lifecycleScope.launch { rawLive?.let { Epg.load(applicationContext, prefs, it.entries, force = true) } }
             }
             showSection(section, force = true)
         }
         findViewById<View>(R.id.btnSettings).setOnClickListener {
             startActivity(Intent(this, LoginActivity::class.java))
         }
-        btnCheck.setOnClickListener { toggleCheck() }
+        btnProfile.setOnClickListener { profileDialog() }
+        btnCheck.setOnClickListener { toggleCheck(auto = false) }
+        updateProfileButton()
 
+        // Startseite
+        homeList.layoutManager = LinearLayoutManager(this)
+        homeAdapter = HomeAdapter(prefs, ::onHomeClick, ::onLongPress, ::tileInfo) { openDetails(it) }
+        homeList.adapter = homeAdapter
+
+        // Kategorien + Raster
         val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         categoryList.layoutManager = LinearLayoutManager(
             this, if (portrait) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL, false
@@ -105,7 +144,7 @@ class MainActivity : AppCompatActivity() {
             val span = (entryGrid.width / (150 * dp)).toInt().coerceAtLeast(2)
             (entryGrid.layoutManager as GridLayoutManager).spanCount = span
         }
-        entryAdapter = EntryAdapter(prefs, ::openEntry, ::onLongPress, ::nowPlaying)
+        entryAdapter = EntryAdapter(prefs, ::openEntry, ::onLongPress, ::tileInfo, numbered = true)
         entryGrid.adapter = entryAdapter
 
         search.addTextChangedListener(object : TextWatcher {
@@ -115,32 +154,63 @@ class MainActivity : AppCompatActivity() {
         })
 
         Epg.addListener(epgListener)
-        showSection(Section.LIVE)
-        tabs[Section.LIVE]?.requestFocus()
+        val wantAutoStart = savedInstanceState == null && prefs.autoStartLast
+        showSection(Section.HOME)
+        tabs[Section.HOME]?.requestFocus()
+
+        // Sender im Hintergrund laden: EPG, letzter Sender, automatische Prüfung
+        lifecycleScope.launch { ensureLive(autoStart = wantAutoStart) }
+        checkForUpdate()
     }
 
     override fun onDestroy() {
         Epg.removeListener(epgListener)
+        handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     override fun onResume() {
         super.onResume()
         if (!::entryAdapter.isInitialized) return
+        updateProfileButton()
         when (section) {
+            Section.HOME -> renderHome()
             Section.FAVORITES -> showSection(Section.FAVORITES)
-            Section.LIVE -> {
-                // Einstellungen könnten sich geändert haben (Filter für tote Sender / Duplikate)
-                rawLive?.let { applyLive(it, keepCategory = true) } ?: entryAdapter.refreshFavorites()
-            }
+            Section.LIVE -> rawLive?.let { applyLive(it, keepCategory = true) } ?: entryAdapter.refreshFavorites()
             else -> entryAdapter.refreshFavorites()
         }
     }
 
-    private fun nowPlaying(e: Entry): String? {
-        if (e.type != EntryType.LIVE) return null
-        val cur = Epg.nowNext(e).first ?: return null
-        return "▶ ${EpgActivity.hm(cur.start)} ${cur.title}"
+    private fun tileInfo(e: Entry): TileInfo? = Playback.tileInfo(prefs, e)
+
+    // ===================== Laden =====================
+
+    /** Lädt die Live-Liste einmal (oder neu) und stößt EPG, Autostart und Prüfung an. */
+    private suspend fun ensureLive(force: Boolean = false, autoStart: Boolean = false): Repo.SectionData? {
+        val d = liveMutex.withLock {
+            if (!force) rawLive?.let { return@withLock it }
+            try {
+                Repo.load(applicationContext, api, prefs, Section.LIVE, force).also { loaded ->
+                    rawLive = loaded
+                    lifecycleScope.launch { Epg.load(applicationContext, prefs, loaded.entries, force) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        } ?: return null
+
+        if (autoStart && !autoStarted) {
+            autoStarted = true
+            prefs.lastChannel?.let { last ->
+                val list = Channels.process(d, prefs).entries.distinctBy { it.id }
+                val idx = list.indexOfFirst { it.id == last.id }
+                if (idx >= 0) Playback.playLive(this, api, list, idx) else Playback.playLive(this, api, listOf(last), 0)
+            }
+        }
+        maybeAutoCheck()
+        return d
     }
 
     private fun showSection(s: Section, force: Boolean = false) {
@@ -148,24 +218,32 @@ class MainActivity : AppCompatActivity() {
         selectedCategory = ALL
         tabs.forEach { (key, v) -> v.isSelected = key == s }
         btnCheck.visibility = if (s == Section.LIVE) View.VISIBLE else View.GONE
+        search.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
+        homeList.visibility = if (s == Section.HOME) View.VISIBLE else View.GONE
+        browse.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
         loadJob?.cancel()
 
-        if (s == Section.FAVORITES) {
-            val favs = prefs.favorites()
-            val groups = listOf(
-                Category(ALL, "Alle"),
-                Category(EntryType.LIVE.name, "Sender"),
-                Category(EntryType.MOVIE.name, "Filme"),
-                Category(EntryType.SERIES.name, "Serien")
-            )
-            data = Repo.SectionData(groups, favs)
-            categoryAdapter.submit(groups, ALL)
-            progress.visibility = View.GONE
-            updateEntries()
-            if (favs.isEmpty()) status.text = "Noch keine Favoriten. Lange auf OK / lange tippen, um etwas hinzuzufügen."
-            return
+        when (s) {
+            Section.HOME -> buildHome(force)
+            Section.FAVORITES -> {
+                val favs = prefs.favorites()
+                val groups = listOf(
+                    Category(ALL, "Alle"),
+                    Category(EntryType.LIVE.name, "Sender"),
+                    Category(EntryType.MOVIE.name, "Filme"),
+                    Category(EntryType.SERIES.name, "Serien")
+                )
+                data = Repo.SectionData(groups, favs)
+                categoryAdapter.submit(groups, ALL)
+                progress.visibility = View.GONE
+                updateEntries()
+                if (favs.isEmpty()) status.text = "Noch keine Favoriten. Lange auf OK drücken / lange tippen → „Zu Favoriten hinzufügen“."
+            }
+            else -> loadBrowse(s, force)
         }
+    }
 
+    private fun loadBrowse(s: Section, force: Boolean) {
         data = null
         categoryAdapter.submit(emptyList(), null)
         entryAdapter.submit(emptyList())
@@ -173,13 +251,14 @@ class MainActivity : AppCompatActivity() {
         status.text = "Lade deutsche Inhalte …"
         loadJob = lifecycleScope.launch {
             try {
-                val d = Repo.load(api, prefs, s, force)
+                val d = if (s == Section.LIVE) {
+                    ensureLive(force) ?: throw java.io.IOException("Senderliste nicht erreichbar")
+                } else {
+                    Repo.load(applicationContext, api, prefs, s, force)
+                }
                 if (section != s) return@launch
                 if (s == Section.LIVE) {
-                    rawLive = d
                     applyLive(d, keepCategory = false)
-                    // EPG im Hintergrund laden (eigener Job, läuft weiter beim Tab-Wechsel)
-                    lifecycleScope.launch { Epg.load(applicationContext, prefs, d.entries) }
                 } else {
                     data = d
                     categoryAdapter.submit(listOf(Category(ALL, "Alle")) + d.categories, ALL)
@@ -188,7 +267,7 @@ class MainActivity : AppCompatActivity() {
                 if (d.categories.isEmpty()) {
                     status.text = "Keine passenden Kategorien gefunden. Filterbegriffe in den Einstellungen prüfen."
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 status.text = "Fehler beim Laden: ${e.message ?: e.javaClass.simpleName}"
@@ -198,8 +277,88 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ===================== Startseite =====================
+
+    private fun buildHome(force: Boolean) {
+        if (force) { heroEntry = null; heroDetails = null }
+        renderHome()
+        progress.visibility = if (homeAdapter.itemCount == 0) View.VISIBLE else View.GONE
+        status.text = "Startseite wird geladen …"
+        loadJob = lifecycleScope.launch {
+            try {
+                ensureLive(force)
+                renderHome()
+                val movies = runCatching { Repo.load(applicationContext, api, prefs, Section.MOVIES, force) }.getOrNull()
+                renderHome()
+                runCatching { Repo.load(applicationContext, api, prefs, Section.SERIES, force) }
+                renderHome()
+                if (heroEntry == null && movies != null) {
+                    val candidates = movies.entries.filter { !it.icon.isNullOrBlank() }.distinctBy { it.id }
+                    val pick = candidates.sortedByDescending { it.added }.take(10).randomOrNull()
+                    if (pick != null) {
+                        heroEntry = pick
+                        heroDetails = runCatching { api.vodInfo(pick.id) }.getOrNull()
+                        renderHome()
+                    }
+                }
+            } finally {
+                if (section == Section.HOME) {
+                    progress.visibility = View.GONE
+                    showStatus()
+                }
+            }
+        }
+    }
+
+    private fun renderHome() {
+        if (section != Section.HOME) return
+        val rows = mutableListOf<HomeItem>()
+        heroEntry?.let { rows += HomeItem.Hero(it, heroDetails) }
+
+        val cont = prefs.continueList().take(25).map { r ->
+            r.entry.copy(name = r.label, icon = r.entry.icon ?: r.cover)
+        }
+        if (cont.isNotEmpty()) rows += HomeItem.Row("continue", "⏯ Weiterschauen", cont)
+
+        val favs = prefs.favorites()
+        val favLive = favs.filter { it.type == EntryType.LIVE }
+        if (favLive.isNotEmpty()) rows += HomeItem.Row("favlive", "★ Lieblingssender", favLive)
+
+        rawLive?.let { raw ->
+            val live = Channels.process(raw, prefs).entries.distinctBy { it.id }
+            val withEpg = live.filter { Epg.nowNext(it).first != null }
+            val list = (if (withEpg.size >= 10) withEpg else live).take(40)
+            if (list.isNotEmpty()) rows += HomeItem.Row("live", "📺 Läuft gerade", list)
+        }
+        Repo.peek(Section.MOVIES)?.let { m ->
+            val newest = m.entries.distinctBy { it.id }.sortedByDescending { it.added }.take(40)
+            if (newest.isNotEmpty()) rows += HomeItem.Row("newmovies", "🆕 Neue Filme", newest)
+        }
+        Repo.peek(Section.SERIES)?.let { m ->
+            val newest = m.entries.distinctBy { it.id }.sortedByDescending { it.added }.take(40)
+            if (newest.isNotEmpty()) rows += HomeItem.Row("newseries", "🆕 Neue Serien", newest)
+        }
+        val favVod = favs.filter { it.type == EntryType.MOVIE || it.type == EntryType.SERIES }
+        if (favVod.isNotEmpty()) rows += HomeItem.Row("favvod", "★ Meine Filme & Serien", favVod)
+
+        homeAdapter.submit(rows)
+        if (rows.isNotEmpty()) progress.visibility = View.GONE
+    }
+
+    private fun onHomeClick(e: Entry, row: List<Entry>, rowId: String) {
+        when (e.type) {
+            EntryType.LIVE -> Playback.playLive(this, api, row, row.indexOfFirst { it.key == e.key }.coerceAtLeast(0))
+            EntryType.MOVIE -> if (rowId == "continue") Playback.playMovie(this, api, prefs, e) else openDetails(e)
+            EntryType.EPISODE -> continueEpisode(e)
+            EntryType.SERIES -> openSeries(e)
+        }
+    }
+
+    // ===================== Live =====================
+
     /** Live-Liste filtern (tote Sender, Duplikate) und anzeigen. */
     private fun applyLive(raw: Repo.SectionData, keepCategory: Boolean) {
+        if (section != Section.LIVE) return
         val d = Channels.process(raw, prefs)
         data = d
         if (!keepCategory || d.categories.none { it.id == selectedCategory }) selectedCategory = ALL
@@ -228,52 +387,109 @@ class MainActivity : AppCompatActivity() {
             val raw = rawLive?.entries?.distinctBy { it.id }?.size ?: 0
             val shown = d.entries.distinctBy { it.id }.size
             if (raw > shown) lastCount += " (${raw - shown} ausgeblendet)"
-            if (prefs.lastCheck == 0L) lastCount += " · Tipp: ✓ Prüfen blendet tote Sender aus"
+            lastCount += " · Zahlentasten = Sendernummer"
         }
-        if (checkJob?.isActive != true) {
-            status.text = listOf(lastCount, if (section == Section.LIVE) Epg.status else "")
-                .filter { it.isNotBlank() }.joinToString(" · ")
-        }
+        if (checkJob?.isActive != true || checkIsAuto && section != Section.LIVE) showStatus()
     }
+
+    private fun showStatus() {
+        val parts = when (section) {
+            Section.HOME -> listOf("Profil: ${prefs.currentProfile.name}", Epg.status)
+            Section.LIVE -> listOf(lastCount, Epg.status)
+            else -> listOf(lastCount)
+        }
+        status.text = parts.filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    // ===================== Öffnen / Abspielen =====================
 
     private fun openEntry(e: Entry, position: Int) {
         when (e.type) {
             EntryType.LIVE -> {
-                // Alle sichtbaren Sender als Liste übergeben -> Umschalten mit Hoch/Runter
                 val lives = entryAdapter.items.filter { it.type == EntryType.LIVE }
-                val idx = lives.indexOfFirst { it.key == e.key }.coerceAtLeast(0)
-                PlayerQueue.set(lives.map { PlayItem(it.name, api.urlFor(it), it) }, idx, isLive = true)
-                startActivity(Intent(this, PlayerActivity::class.java))
+                Playback.playLive(this, api, lives, lives.indexOfFirst { it.key == e.key }.coerceAtLeast(0))
             }
-            EntryType.MOVIE, EntryType.EPISODE -> {
-                PlayerQueue.set(listOf(PlayItem(e.name, api.urlFor(e))), 0, isLive = false)
-                startActivity(Intent(this, PlayerActivity::class.java))
-            }
-            EntryType.SERIES -> {
-                startActivity(Intent(this, SeriesActivity::class.java)
-                    .putExtra(SeriesActivity.EXTRA_ID, e.id)
-                    .putExtra(SeriesActivity.EXTRA_NAME, e.name))
-            }
+            EntryType.MOVIE -> openDetails(e)
+            EntryType.SERIES -> openSeries(e)
+            EntryType.EPISODE -> continueEpisode(e)
         }
     }
 
-    /** Lange drücken: bei Sendern ein Menü (Live / Programm & Archiv / Favorit), sonst Favorit umschalten. */
-    private fun onLongPress(e: Entry) {
-        if (e.type != EntryType.LIVE) {
-            toggleFavorite(e); return
+    private fun openDetails(e: Entry) {
+        when (e.type) {
+            EntryType.MOVIE -> startActivity(Intent(this, DetailActivity::class.java)
+                .putExtra(DetailActivity.EXTRA_ENTRY, e.toJson().toString()))
+            EntryType.SERIES -> openSeries(e)
+            else -> openEntry(e, 0)
         }
-        val favText = if (prefs.isFavorite(e)) "★ Aus Favoriten entfernen" else "☆ Zu Favoriten hinzufügen"
-        val archiveText = if (e.archiveDays > 0) "📅 Programm & Archiv (${e.archiveDays} Tage)" else "📅 Programm"
+    }
+
+    private fun openSeries(e: Entry, playEpisodeId: String? = null) {
+        startActivity(Intent(this, SeriesActivity::class.java)
+            .putExtra(SeriesActivity.EXTRA_ENTRY, e.toJson().toString())
+            .apply { if (playEpisodeId != null) putExtra(SeriesActivity.EXTRA_PLAY_EPISODE, playEpisodeId) })
+    }
+
+    /** Angefangene Folge: Serie öffnen und dort direkt weiterspielen (mit allen folgenden Folgen). */
+    private fun continueEpisode(e: Entry) {
+        val sid = e.seriesId ?: return
+        val r = prefs.resumeFor(e)
+        val series = Entry(EntryType.SERIES, sid, r?.seriesName ?: "Serie", r?.cover, "", null)
+        openSeries(series, e.id)
+    }
+
+    /** Lange drücken: Menü mit allen passenden Aktionen. */
+    private fun onLongPress(e: Entry) {
+        val acts = mutableListOf<Pair<String, () -> Unit>>()
+        val isFav = prefs.isFavorite(e)
+        when (e.type) {
+            EntryType.LIVE -> {
+                acts += "▶ Live ansehen" to {
+                    val list = if (section == Section.HOME) listOf(e) else entryAdapter.items.filter { it.type == EntryType.LIVE }
+                    Playback.playLive(this, api, list, list.indexOfFirst { it.key == e.key }.coerceAtLeast(0))
+                }
+                val label = if (e.archiveDays > 0) "📅 Programm & Archiv (${e.archiveDays} Tage)" else "📅 Programm"
+                acts += label to {
+                    startActivity(Intent(this, EpgActivity::class.java).putExtra(EpgActivity.EXTRA_ENTRY, e.toJson().toString()))
+                }
+            }
+            EntryType.MOVIE -> {
+                val r = prefs.resumeFor(e)
+                acts += "ℹ Details" to { openDetails(e) }
+                acts += (if (r != null && !r.done && r.pos > 0) "⏯ Fortsetzen (${Playback.formatPos(r.pos)})" else "▶ Abspielen") to {
+                    Playback.playMovie(this, api, prefs, e)
+                }
+                if (r != null) acts += "↺ Fortschritt löschen" to { prefs.setWatched(e, false); refreshAfterChange() }
+                if (r == null || !r.done) acts += "✓ Als gesehen markieren" to { prefs.setWatched(e, true); refreshAfterChange() }
+            }
+            EntryType.SERIES -> acts += "ℹ Details & Folgen" to { openSeries(e) }
+            EntryType.EPISODE -> {
+                acts += "⏯ Weiterschauen" to { continueEpisode(e) }
+                acts += "✕ Aus „Weiterschauen“ entfernen" to { prefs.setWatched(e, false); refreshAfterChange() }
+            }
+        }
+        if (e.type != EntryType.EPISODE) {
+            acts += (if (isFav) "★ Aus Favoriten entfernen" else "☆ Zu Favoriten hinzufügen") to { toggleFavorite(e) }
+        }
+        if (isFav) {
+            acts += "⬆ In den Favoriten nach vorne" to { prefs.moveFavorite(e, -1); refreshAfterChange() }
+            acts += "⬇ In den Favoriten nach hinten" to { prefs.moveFavorite(e, +1); refreshAfterChange() }
+        }
         AlertDialog.Builder(this)
             .setTitle(e.name)
-            .setItems(arrayOf("▶ Live ansehen", archiveText, favText)) { _, which ->
-                when (which) {
-                    0 -> openEntry(e, 0)
-                    1 -> startActivity(Intent(this, EpgActivity::class.java)
-                        .putExtra(EpgActivity.EXTRA_ENTRY, e.toJson().toString()))
-                    2 -> toggleFavorite(e)
-                }
-            }.show()
+            .setItems(acts.map { it.first }.toTypedArray()) { _, which -> acts[which].second() }
+            .show()
+    }
+
+    private fun refreshAfterChange() {
+        when (section) {
+            Section.HOME -> renderHome()
+            Section.FAVORITES -> {
+                data = Repo.SectionData(data?.categories ?: emptyList(), prefs.favorites())
+                updateEntries(scrollTop = false)
+            }
+            else -> entryAdapter.refreshFavorites()
+        }
     }
 
     private fun toggleFavorite(e: Entry) {
@@ -282,39 +498,148 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this,
             if (nowFav) "„${e.name}“ zu Favoriten hinzugefügt" else "„${e.name}“ aus Favoriten entfernt",
             Toast.LENGTH_SHORT).show()
-        if (section == Section.FAVORITES) {
-            data = Repo.SectionData(data?.categories ?: emptyList(), prefs.favorites())
-            updateEntries()
+        refreshAfterChange()
+    }
+
+    // ===================== Zahlentasten =====================
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 &&
+            (section == Section.LIVE || section == Section.FAVORITES)
+        ) {
+            numberBuffer += (keyCode - KeyEvent.KEYCODE_0).toString()
+            status.text = "Sender Nr. $numberBuffer …"
+            handler.removeCallbacks(numberRun)
+            handler.postDelayed(numberRun, 1300)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun jumpToNumber() {
+        val n = numberBuffer.toIntOrNull()
+        numberBuffer = ""
+        val lives = entryAdapter.items.filter { it.type == EntryType.LIVE }
+        if (n != null && n in 1..lives.size) {
+            Playback.playLive(this, api, lives, n - 1)
         } else {
-            entryAdapter.refreshFavorites()
+            status.text = "Keinen Sender mit Nummer $n in dieser Liste"
         }
     }
 
+    // ===================== Profile =====================
+
+    private fun updateProfileButton() {
+        btnProfile.text = if (prefs.profiles().size > 1) "👤 ${prefs.currentProfile.name}" else "👤"
+    }
+
+    private fun profileDialog() {
+        val profs = prefs.profiles()
+        val cur = prefs.profileId
+        val labels = profs.map { (if (it.id == cur) "● " else "○ ") + it.name }.toMutableList()
+        labels += "➕ Neues Profil"
+        labels += "✎ „${prefs.currentProfile.name}“ umbenennen"
+        if (cur != "p1") labels += "🗑 „${prefs.currentProfile.name}“ löschen"
+        AlertDialog.Builder(this)
+            .setTitle("Profil wählen")
+            .setItems(labels.toTypedArray()) { _, w ->
+                when {
+                    w < profs.size -> switchProfile(profs[w].id)
+                    w == profs.size -> askName("Neues Profil", "") { name -> switchProfile(prefs.addProfile(name).id) }
+                    w == profs.size + 1 -> askName("Profil umbenennen", prefs.currentProfile.name) {
+                        prefs.renameProfile(cur, it); updateProfileButton()
+                    }
+                    else -> AlertDialog.Builder(this)
+                        .setTitle("Profil löschen?")
+                        .setMessage("Favoriten und „Weiterschauen“ von „${prefs.currentProfile.name}“ werden gelöscht.")
+                        .setPositiveButton("Löschen") { _, _ -> prefs.deleteProfile(cur); switchProfile("p1") }
+                        .setNegativeButton("Abbrechen", null)
+                        .show()
+                }
+            }.show()
+    }
+
+    private fun askName(title: String, initial: String, onOk: (String) -> Unit) {
+        val input = EditText(this).apply {
+            setText(initial)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setSingleLine()
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(box)
+            .setPositiveButton("OK") { _, _ -> onOk(input.text.toString().trim()) }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun switchProfile(id: String) {
+        prefs.profileId = id
+        updateProfileButton()
+        Toast.makeText(this, "Profil: ${prefs.currentProfile.name}", Toast.LENGTH_SHORT).show()
+        showSection(section)
+    }
+
+    // ===================== Senderprüfung =====================
+
+    private fun maybeAutoCheck() {
+        if (!prefs.autoCheck || checkJob?.isActive == true) return
+        if (System.currentTimeMillis() - prefs.lastCheck < 24L * 3600 * 1000) return
+        toggleCheck(auto = true)
+    }
+
     /** Senderprüfung starten bzw. abbrechen. */
-    private fun toggleCheck() {
+    private fun toggleCheck(auto: Boolean) {
         if (checkJob?.isActive == true) {
+            if (auto) return
             checkJob?.cancel()
             btnCheck.text = "✓ Prüfen"
             status.text = "Prüfung abgebrochen."
             return
         }
         val raw = rawLive ?: return
+        checkIsAuto = auto
         btnCheck.text = "✕ Stopp"
-        status.text = "Prüfe Sender … (max. ${prefs.maxConn.coerceIn(1, 3)} gleichzeitig)"
+        if (!auto || section == Section.LIVE) status.text = "Prüfe Sender …"
         checkJob = lifecycleScope.launch {
             try {
                 val (ok, bad) = Channels.check(api, prefs, raw.entries) { done, total ->
-                    runOnUiThread { status.text = "Prüfe Sender $done / $total … (✕ Stopp zum Abbrechen)" }
+                    runOnUiThread {
+                        if (section == Section.LIVE) status.text = "Prüfe Sender $done / $total … (✕ Stopp zum Abbrechen)"
+                    }
                 }
                 btnCheck.text = "✓ Prüfen"
-                applyLive(raw, keepCategory = true)
-                status.text = "Prüfung fertig: $ok funktionieren, $bad gehen nicht" +
-                    if (prefs.hideDead) " (ausgeblendet)." else "."
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (section == Section.LIVE) {
+                    applyLive(raw, keepCategory = true)
+                    status.text = "Prüfung fertig: $ok funktionieren, $bad gehen nicht" +
+                        if (prefs.hideDead) " (ausgeblendet)." else "."
+                } else if (section == Section.HOME) {
+                    renderHome()
+                }
+            } catch (e: CancellationException) {
                 btnCheck.text = "✓ Prüfen"
-                applyLive(raw, keepCategory = true)
+                if (section == Section.LIVE) applyLive(raw, keepCategory = true)
                 throw e
             }
+        }
+    }
+
+    // ===================== Updates =====================
+
+    private fun checkForUpdate() {
+        if (!prefs.autoUpdate || !Updater.available) return
+        if (System.currentTimeMillis() - prefs.lastUpdateCheck < 6L * 3600 * 1000) return
+        lifecycleScope.launch {
+            delay(4000)
+            prefs.lastUpdateCheck = System.currentTimeMillis()
+            val info = Updater.check() ?: return@launch
+            if (!isFinishing) Updater.offer(this@MainActivity, lifecycleScope, info)
         }
     }
 

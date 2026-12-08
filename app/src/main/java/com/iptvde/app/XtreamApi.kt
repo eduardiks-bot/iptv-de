@@ -89,11 +89,13 @@ class XtreamApi(private val prefs: Prefs) {
                 Section.MOVIES -> Entry(
                     EntryType.MOVIE, o.str("stream_id") ?: return@mapNotNull null,
                     o.str("name") ?: "?", o.str("stream_icon"), categoryId,
-                    o.str("container_extension")
+                    o.str("container_extension"),
+                    added = (o.optString("added").toLongOrNull() ?: 0L) * 1000
                 )
                 else -> Entry(
                     EntryType.SERIES, o.str("series_id") ?: return@mapNotNull null,
-                    o.str("name") ?: "?", o.str("cover"), categoryId, null
+                    o.str("name") ?: "?", o.str("cover"), categoryId, null,
+                    added = (o.optString("last_modified").toLongOrNull() ?: 0L) * 1000
                 )
             }
         }
@@ -121,8 +123,50 @@ class XtreamApi(private val prefs: Prefs) {
         Repo.SectionData(cats, lists.flatten())
     }
 
-    /** Staffelnummer -> Folgen */
-    suspend fun seriesInfo(seriesId: String): Map<Int, List<Entry>> {
+    /** Infos zu Film oder Serie für die Detailseite. */
+    data class Details(
+        val title: String?, val plot: String?, val genre: String?, val year: String?,
+        val duration: String?, val rating: String?, val cast: String?, val director: String?,
+        val poster: String?, val backdrop: String?
+    )
+
+    class SeriesInfo(val details: Details, val seasons: Map<Int, List<Entry>>)
+
+    private fun details(info: JSONObject?): Details {
+        if (info == null) return Details(null, null, null, null, null, null, null, null, null, null)
+        fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { k -> info.str(k) }
+        val backdrop = when (val b = info.opt("backdrop_path")) {
+            is JSONArray -> (0 until b.length()).map { b.optString(it) }.firstOrNull { it.isNotBlank() }
+            is String -> b.ifBlank { null }
+            else -> null
+        }
+        val year = first("releasedate", "releaseDate", "release_date", "year")?.take(4)
+        val durRaw = first("duration")
+        val duration = durRaw?.let { d ->
+            val parts = d.split(":").mapNotNull { it.toIntOrNull() }
+            if (parts.size >= 2) {
+                val h = parts[0]; val m = parts[1]
+                if (h > 0) "$h Std $m Min" else "$m Min"
+            } else d
+        } ?: first("episode_run_time")?.let { "$it Min" }
+        val rating = first("rating", "rating_5based")?.toDoubleOrNull()?.takeIf { it > 0 }?.let {
+            String.format(java.util.Locale.GERMANY, "%.1f", it)
+        }
+        return Details(
+            first("name", "title", "o_name"), first("plot", "description"), first("genre"), year,
+            duration, rating, first("cast", "actors"), first("director"),
+            first("movie_image", "cover", "cover_big"), backdrop
+        )
+    }
+
+    suspend fun vodInfo(vodId: String): Details {
+        val text = get("get_vod_info", "&vod_id=${enc(vodId)}").trim()
+        if (!text.startsWith("{")) return details(null)
+        return details(JSONObject(text).optJSONObject("info"))
+    }
+
+    /** Serieninfos und Staffelnummer -> Folgen */
+    suspend fun seriesInfo(seriesId: String): SeriesInfo {
         val o = JSONObject(get("get_series_info", "&series_id=${enc(seriesId)}"))
         val result = sortedMapOf<Int, MutableList<Entry>>()
         val order = HashMap<String, Int>()
@@ -135,8 +179,9 @@ class XtreamApi(private val prefs: Prefs) {
             val name = if (num != null) "Folge $num · $title" else title
             val img = e.optJSONObject("info")?.str("movie_image")
             order[id] = num ?: 0
-            result.getOrPut(season) { mutableListOf() }
-                .add(Entry(EntryType.EPISODE, id, name, img, season.toString(), e.str("container_extension")))
+            result.getOrPut(season) { mutableListOf() }.add(
+                Entry(EntryType.EPISODE, id, name, img, season.toString(), e.str("container_extension"), seriesId = seriesId)
+            )
         }
 
         when (val eps = o.opt("episodes")) {
@@ -153,7 +198,7 @@ class XtreamApi(private val prefs: Prefs) {
             }
         }
         result.values.forEach { list -> list.sortBy { order[it.id] ?: 0 } }
-        return result
+        return SeriesInfo(details(o.optJSONObject("info")), result)
     }
 
     /** Programm des Anbieters für einen Sender (mit Archiv-Kennzeichen). Ersatz, wenn das externe EPG nichts hat. */
@@ -256,23 +301,5 @@ class XtreamApi(private val prefs: Prefs) {
             val auth = uri.encodedAuthority ?: return s.trimEnd('/')
             return "$scheme://$auth"
         }
-    }
-}
-
-object Repo {
-    class SectionData(val categories: List<Category>, val entries: List<Entry>)
-
-    private val cache = mutableMapOf<Section, SectionData>()
-
-    fun clear() = cache.clear()
-
-    suspend fun load(api: XtreamApi, prefs: Prefs, section: Section, force: Boolean = false): SectionData {
-        if (!force) cache[section]?.let { return it }
-        val filter = when (section) {
-            Section.LIVE -> prefs.liveFilter
-            Section.MOVIES -> prefs.movieFilter
-            else -> prefs.seriesFilter
-        }
-        return api.loadSection(section, filter).also { cache[section] = it }
     }
 }

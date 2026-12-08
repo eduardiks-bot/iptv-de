@@ -6,24 +6,38 @@
     android:orientation="vertical"
     android:padding="10dp">
 
-    <HorizontalScrollView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:scrollbars="none">
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-        <LinearLayout
-            android:layout_width="wrap_content"
+        <HorizontalScrollView
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:layout_weight="1"
+            android:scrollbars="none">
 
-            <TextView android:id="@+id/tabLive" style="@style/Tab" android:text="📺 Live" />
-            <TextView android:id="@+id/tabMovies" style="@style/Tab" android:text="🎬 Filme" />
-            <TextView android:id="@+id/tabSeries" style="@style/Tab" android:text="🎞 Serien" />
-            <TextView android:id="@+id/tabFav" style="@style/Tab" android:text="★ Favoriten" />
-        </LinearLayout>
-    </HorizontalScrollView>
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView android:id="@+id/tabHome" style="@style/Tab" android:text="🏠 Start" />
+                <TextView android:id="@+id/tabLive" style="@style/Tab" android:text="📺 Live" />
+                <TextView android:id="@+id/tabGuide" style="@style/Tab" android:text="📅 Guide" />
+                <TextView android:id="@+id/tabMovies" style="@style/Tab" android:text="🎬 Filme" />
+                <TextView android:id="@+id/tabSeries" style="@style/Tab" android:text="🎞 Serien" />
+                <TextView android:id="@+id/tabFav" style="@style/Tab" android:text="★ Favoriten" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <TextView android:id="@+id/btnProfile" style="@style/Tab" android:text="👤" />
+        <TextView android:id="@+id/btnSettings" style="@style/Tab" android:layout_marginEnd="0dp" android:text="⚙" />
+    </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/toolRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
@@ -41,36 +55,52 @@
             android:imeOptions="actionSearch"
             android:inputType="text" />
 
-        <TextView android:id="@+id/btnCheck" style="@style/Tab" android:text="✓ Prüfen" />
-        <TextView android:id="@+id/btnReload" style="@style/Tab" android:text="⟳" />
-        <TextView android:id="@+id/btnSettings" style="@style/Tab" android:layout_marginEnd="0dp" android:text="⚙" />
+        <TextView android:id="@+id/btnCheck" style="@style/Tab" android:text="✓" />
+        <TextView android:id="@+id/btnReload" style="@style/Tab" android:layout_marginEnd="0dp" android:text="⟳" />
     </LinearLayout>
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/categoryList"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:clipToPadding="false" />
 
     <TextView
         android:id="@+id/status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:maxLines="2"
         android:textColor="@color/text_dim"
-        android:textSize="13sp" />
+        android:textSize="12sp" />
 
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/entryGrid"
+        <LinearLayout
+            android:id="@+id/browse"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clipToPadding="false" />
+            android:orientation="vertical">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/categoryList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipToPadding="false" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/entryGrid"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false" />
+        </LinearLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/homeList"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingBottom="24dp"
+            android:visibility="gone" />
 
         <ProgressBar
             android:id="@+id/progress"

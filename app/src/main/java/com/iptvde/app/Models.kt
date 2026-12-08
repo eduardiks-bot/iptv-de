@@ -2,7 +2,7 @@ package com.iptvde.app
 
 import org.json.JSONObject
 
-enum class Section { LIVE, MOVIES, SERIES, FAVORITES }
+enum class Section { HOME, LIVE, MOVIES, SERIES, FAVORITES }
 
 enum class EntryType { LIVE, MOVIE, SERIES, EPISODE }
 
@@ -18,7 +18,11 @@ data class Entry(
     /** Tage Archiv (Timeshift) beim Anbieter, 0 = kein Archiv */
     val archiveDays: Int = 0,
     /** EPG-Kennung, die der Anbieter mitliefert */
-    val epgId: String? = null
+    val epgId: String? = null,
+    /** Zeitpunkt, wann der Inhalt beim Anbieter hinzugefügt wurde (ms) */
+    val added: Long = 0,
+    /** bei Folgen: ID der Serie */
+    val seriesId: String? = null
 ) {
     val key: String get() = "${type.name}:$id"
 
@@ -31,6 +35,8 @@ data class Entry(
         .put("ext", ext ?: "")
         .put("arch", archiveDays)
         .put("epg", epgId ?: "")
+        .put("add", added)
+        .put("sid", seriesId ?: "")
 
     companion object {
         fun fromJson(o: JSONObject): Entry? = try {
@@ -42,7 +48,9 @@ data class Entry(
                 o.optString("cat"),
                 o.optString("ext").ifBlank { null },
                 o.optInt("arch", 0),
-                o.optString("epg").ifBlank { null }
+                o.optString("epg").ifBlank { null },
+                o.optLong("add", 0L),
+                o.optString("sid").ifBlank { null }
             )
         } catch (e: Exception) {
             null
@@ -50,7 +58,52 @@ data class Entry(
     }
 }
 
-data class PlayItem(val title: String, val url: String, val entry: Entry? = null)
+/** Ein Eintrag in der Wiedergabeliste des Players. */
+data class PlayItem(
+    val title: String,
+    val url: String,
+    val entry: Entry? = null,
+    /** Position merken (Weiterschauen) */
+    val resume: Boolean = false,
+    /** Startposition in ms */
+    val startMs: Long = 0,
+    /** Anzeigename für "Weiterschauen" */
+    val label: String? = null,
+    val cover: String? = null,
+    val seriesName: String? = null
+)
+
+/** Zusatzinfos für eine Kachel: Textzeile, Fortschritt in %, gesehen. */
+data class TileInfo(val text: String? = null, val progress: Int? = null, val done: Boolean = false)
+
+/** Gespeicherter Wiedergabestand. */
+data class Resume(
+    val entry: Entry,
+    val pos: Long,
+    val dur: Long,
+    val time: Long,
+    val done: Boolean,
+    val label: String,
+    val seriesName: String?,
+    val cover: String?
+) {
+    val percent: Int get() = if (dur > 0) ((pos * 100) / dur).toInt().coerceIn(0, 100) else 0
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("e", entry.toJson()).put("p", pos).put("d", dur).put("t", time)
+        .put("x", done).put("l", label).put("s", seriesName ?: "").put("c", cover ?: "")
+
+    companion object {
+        fun fromJson(o: JSONObject): Resume? {
+            val e = o.optJSONObject("e")?.let { Entry.fromJson(it) } ?: return null
+            return Resume(
+                e, o.optLong("p"), o.optLong("d"), o.optLong("t"), o.optBoolean("x"),
+                o.optString("l").ifBlank { e.name }, o.optString("s").ifBlank { null },
+                o.optString("c").ifBlank { null }
+            )
+        }
+    }
+}
 
 /** Wiedergabeliste, die an den Player übergeben wird (zu groß für Intent-Extras). */
 object PlayerQueue {

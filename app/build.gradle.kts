@@ -11,8 +11,11 @@ android {
         applicationId = "com.iptvde.app"
         minSdk = 23
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        // Versionsnummer kommt automatisch aus GitHub (Lauf-Nummer), damit Updates erkannt werden
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = 100 + run
+        versionName = "1.2.$run"
+        buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
     }
 
     // Fester Schlüssel, damit neue Versionen einfach über die alte installiert werden können.
@@ -41,6 +44,9 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+    buildFeatures {
+        buildConfig = true
     }
     lint {
         abortOnError = false

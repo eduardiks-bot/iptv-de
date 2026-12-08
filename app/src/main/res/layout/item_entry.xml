@@ -10,16 +10,16 @@
     android:padding="6dp">
 
     <FrameLayout
+        android:id="@+id/imageBox"
         android:layout_width="match_parent"
-        android:layout_height="130dp">
+        android:layout_height="130dp"
+        android:background="@drawable/bg_image">
 
         <ImageView
             android:id="@+id/image"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#11FFFFFF"
-            android:contentDescription="@null"
-            android:padding="2dp" />
+            android:contentDescription="@null" />
 
         <TextView
             android:id="@+id/archive"
@@ -32,7 +32,7 @@
             android:paddingEnd="4dp"
             android:text="⏪"
             android:textColor="@color/text"
-            android:textSize="14sp"
+            android:textSize="13sp"
             android:visibility="gone" />
 
         <TextView
@@ -45,7 +45,32 @@
             android:textColor="@color/accent"
             android:textSize="20sp"
             android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/done"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="4dp"
+            android:background="#CC1E8E3E"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="✓"
+            android:textColor="@color/text"
+            android:textSize="13sp"
+            android:visibility="gone" />
     </FrameLayout>
+
+    <ProgressBar
+        android:id="@+id/bar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:layout_marginTop="4dp"
+        android:max="100"
+        android:progressBackgroundTint="#33FFFFFF"
+        android:progressTint="@color/accent"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/title"

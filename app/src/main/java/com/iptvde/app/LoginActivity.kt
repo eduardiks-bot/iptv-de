@@ -27,6 +27,9 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var etEpg: EditText
     private lateinit var cbHideDead: CheckBox
     private lateinit var cbDedupe: CheckBox
+    private lateinit var cbAutoCheck: CheckBox
+    private lateinit var cbAutoStart: CheckBox
+    private lateinit var cbAutoUpdate: CheckBox
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
 
@@ -46,6 +49,9 @@ class LoginActivity : AppCompatActivity() {
         etEpg = findViewById(R.id.etEpg)
         cbHideDead = findViewById(R.id.cbHideDead)
         cbDedupe = findViewById(R.id.cbDedupe)
+        cbAutoCheck = findViewById(R.id.cbAutoCheck)
+        cbAutoStart = findViewById(R.id.cbAutoStart)
+        cbAutoUpdate = findViewById(R.id.cbAutoUpdate)
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
 
@@ -59,6 +65,25 @@ class LoginActivity : AppCompatActivity() {
         etEpg.setText(prefs.epgUrl)
         cbHideDead.isChecked = prefs.hideDead
         cbDedupe.isChecked = prefs.dedupe
+        cbAutoCheck.isChecked = prefs.autoCheck
+        cbAutoStart.isChecked = prefs.autoStartLast
+        cbAutoUpdate.isChecked = prefs.autoUpdate
+        findViewById<TextView>(R.id.versionText).text = "  Version ${BuildConfig.VERSION_NAME}"
+        findViewById<View>(R.id.btnUpdate).setOnClickListener {
+            if (!Updater.available) {
+                status.text = "Update-Suche geht nur mit einer App, die über GitHub gebaut wurde."
+                return@setOnClickListener
+            }
+            status.text = "Suche nach Updates …"
+            lifecycleScope.launch {
+                val info = Updater.check()
+                if (info == null) status.text = "Du hast die neueste Version (${BuildConfig.VERSION_NAME})."
+                else {
+                    status.text = ""
+                    Updater.offer(this@LoginActivity, lifecycleScope, info)
+                }
+            }
+        }
 
         findViewById<View>(R.id.btnApplyM3u).setOnClickListener { applyM3u() }
         findViewById<View>(R.id.btnSave).setOnClickListener { save() }
@@ -108,6 +133,11 @@ class LoginActivity : AppCompatActivity() {
             status.text = "Bitte Server, Benutzername und Passwort ausfüllen (oder M3U-Link einfügen)."
             return
         }
+        // Listen nur neu laden, wenn sich Zugang oder Filter geändert haben
+        val listsChanged = server != prefs.server || user != prefs.user ||
+            etLive.text.toString().trim() != prefs.liveFilter ||
+            etMovies.text.toString().trim() != prefs.movieFilter ||
+            etSeries.text.toString().trim() != prefs.seriesFilter
         prefs.server = server
         prefs.user = user
         prefs.pass = pass
@@ -117,12 +147,15 @@ class LoginActivity : AppCompatActivity() {
         prefs.liveHls = cbHls.isChecked
         prefs.hideDead = cbHideDead.isChecked
         prefs.dedupe = cbDedupe.isChecked
+        prefs.autoCheck = cbAutoCheck.isChecked
+        prefs.autoStartLast = cbAutoStart.isChecked
+        prefs.autoUpdate = cbAutoUpdate.isChecked
         val epg = etEpg.text.toString().trim()
         if (epg != prefs.epgUrl) {
             prefs.epgUrl = epg
             Epg.reset()
         }
-        Repo.clear()
+        if (listsChanged) Repo.clear(this)
 
         progress.visibility = View.VISIBLE
         status.text = "Verbinde mit $server …"

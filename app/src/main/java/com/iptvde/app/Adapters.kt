@@ -4,6 +4,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -15,6 +16,8 @@ fun View.focusZoom(scale: Float = 1.06f) {
         v.animate().scaleX(if (has) scale else 1f).scaleY(if (has) scale else 1f).setDuration(120).start()
     }
 }
+
+fun View.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
 class CategoryAdapter(
     private val onClick: (Category) -> Unit
@@ -40,8 +43,7 @@ class CategoryAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_category, parent, false)
-        val rv = parent as? RecyclerView
-        val lm = rv?.layoutManager as? LinearLayoutManager
+        val lm = (parent as? RecyclerView)?.layoutManager as? LinearLayoutManager
         if (lm?.orientation == RecyclerView.HORIZONTAL) {
             v.layoutParams = v.layoutParams.apply { width = ViewGroup.LayoutParams.WRAP_CONTENT }
         }
@@ -59,12 +61,19 @@ class CategoryAdapter(
     override fun getItemCount() = items.size
 }
 
+/**
+ * Kacheln für Sender, Filme, Serien und Folgen.
+ * @param info Zusatzzeile + Fortschrittsbalken (laufende Sendung, Wiedergabestand)
+ * @param cardWidthDp feste Breite (für waagerechte Reihen), sonst Rasterbreite
+ */
 class EntryAdapter(
     private val prefs: Prefs,
     private val onClick: (Entry, Int) -> Unit,
     private val onLongClick: ((Entry) -> Unit)? = null,
-    /** Zusatzzeile, z. B. die laufende Sendung */
-    private val subtitle: ((Entry) -> String?)? = null
+    private val info: ((Entry) -> TileInfo?)? = null,
+    private val cardWidthDp: Int? = null,
+    /** Sender mit Nummer anzeigen (für die Zahlentasten) */
+    private val numbered: Boolean = false
 ) : RecyclerView.Adapter<EntryAdapter.VH>() {
 
     var items: List<Entry> = emptyList()
@@ -72,11 +81,14 @@ class EntryAdapter(
     private var favKeys: Set<String> = emptySet()
 
     class VH(view: View) : RecyclerView.ViewHolder(view) {
+        val imageBox: View = view.findViewById(R.id.imageBox)
         val image: ImageView = view.findViewById(R.id.image)
         val title: TextView = view.findViewById(R.id.title)
         val fav: TextView = view.findViewById(R.id.fav)
         val archive: TextView = view.findViewById(R.id.archive)
+        val done: TextView = view.findViewById(R.id.done)
         val sub: TextView = view.findViewById(R.id.sub)
+        val bar: ProgressBar = view.findViewById(R.id.bar)
     }
 
     fun submit(list: List<Entry>) {
@@ -89,19 +101,33 @@ class EntryAdapter(
         notifyDataSetChanged()
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
-        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_entry, parent, false))
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_entry, parent, false)
+        cardWidthDp?.let { w -> v.layoutParams = v.layoutParams.apply { width = v.dp(w) } }
+        return VH(v)
+    }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val e = items[position]
-        holder.title.text = e.name
+        val v = holder.itemView
+        holder.title.text = if (numbered && e.type == EntryType.LIVE) "${position + 1}  ${e.name}" else e.name
         holder.fav.visibility = if (e.key in favKeys) View.VISIBLE else View.GONE
         holder.archive.visibility = if (e.archiveDays > 0) View.VISIBLE else View.GONE
-        val sub = subtitle?.invoke(e)
-        holder.sub.text = sub.orEmpty()
-        holder.sub.visibility = if (sub.isNullOrBlank()) View.GONE else View.VISIBLE
-        holder.image.scaleType =
-            if (e.type == EntryType.LIVE) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+
+        // Einheitliche Bildgrößen je Art
+        val boxHeight = when (e.type) {
+            EntryType.LIVE -> v.dp(84)
+            EntryType.EPISODE -> v.dp(110)
+            else -> if (cardWidthDp != null) v.dp((cardWidthDp * 1.45f).toInt() - 12) else v.dp(210)
+        }
+        holder.imageBox.layoutParams = holder.imageBox.layoutParams.apply { height = boxHeight }
+        if (e.type == EntryType.LIVE) {
+            holder.image.scaleType = ImageView.ScaleType.FIT_CENTER
+            holder.image.setPadding(v.dp(14), v.dp(10), v.dp(14), v.dp(10))
+        } else {
+            holder.image.scaleType = ImageView.ScaleType.CENTER_CROP
+            holder.image.setPadding(0, 0, 0, 0)
+        }
         if (e.icon.isNullOrBlank()) {
             holder.image.setImageResource(R.drawable.placeholder)
         } else {
@@ -111,12 +137,128 @@ class EntryAdapter(
                 error(R.drawable.placeholder)
             }
         }
-        holder.itemView.setOnClickListener { onClick(e, holder.bindingAdapterPosition) }
+
+        val ti = info?.invoke(e)
+        holder.sub.text = ti?.text.orEmpty()
+        holder.sub.visibility = if (ti?.text.isNullOrBlank()) View.GONE else View.VISIBLE
+        val pct = ti?.progress
+        holder.bar.visibility = if (pct != null && pct > 0 && ti?.done != true) View.VISIBLE else View.GONE
+        holder.bar.progress = pct ?: 0
+        holder.done.visibility = if (ti?.done == true) View.VISIBLE else View.GONE
+
+        v.setOnClickListener { onClick(e, holder.bindingAdapterPosition) }
         if (onLongClick != null) {
-            holder.itemView.setOnLongClickListener { onLongClick.invoke(e); true }
+            v.setOnLongClickListener { onLongClick.invoke(e); true }
         }
-        holder.itemView.focusZoom()
+        v.focusZoom()
     }
 
     override fun getItemCount() = items.size
+}
+
+// ===================== Startseite =====================
+
+sealed class HomeItem {
+    data class Hero(val entry: Entry, val details: XtreamApi.Details?) : HomeItem()
+    data class Row(val id: String, val title: String, val entries: List<Entry>) : HomeItem()
+}
+
+class HomeAdapter(
+    private val prefs: Prefs,
+    private val onClick: (Entry, List<Entry>, String) -> Unit,
+    private val onLongClick: (Entry) -> Unit,
+    private val info: (Entry) -> TileInfo?,
+    private val onHero: (Entry) -> Unit
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    private var items: List<HomeItem> = emptyList()
+    private val pool = RecyclerView.RecycledViewPool()
+
+    fun submit(list: List<HomeItem>) {
+        items = list
+        notifyDataSetChanged()
+    }
+
+    /** Nur die Kacheln neu zeichnen (z. B. neues EPG), ohne den Fokus zu verlieren. */
+    fun refreshTiles() = notifyItemRangeChanged(0, itemCount, PAYLOAD_TILES)
+
+    inner class RowVH(v: View) : RecyclerView.ViewHolder(v) {
+        val title: TextView = v.findViewById(R.id.rowTitle)
+        val list: RecyclerView = v.findViewById(R.id.rowList)
+        var rowId = ""
+        var entries: List<Entry> = emptyList()
+        var adapter: EntryAdapter? = null
+        var width = 0
+    }
+
+    class HeroVH(v: View) : RecyclerView.ViewHolder(v) {
+        val backdrop: ImageView = v.findViewById(R.id.heroBackdrop)
+        val title: TextView = v.findViewById(R.id.heroTitle)
+        val meta: TextView = v.findViewById(R.id.heroMeta)
+        val plot: TextView = v.findViewById(R.id.heroPlot)
+        val button: TextView = v.findViewById(R.id.heroButton)
+    }
+
+    override fun getItemViewType(position: Int) = if (items[position] is HomeItem.Hero) 0 else 1
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inf = LayoutInflater.from(parent.context)
+        return if (viewType == 0) {
+            HeroVH(inf.inflate(R.layout.item_home_hero, parent, false))
+        } else {
+            val vh = RowVH(inf.inflate(R.layout.item_home_row, parent, false))
+            vh.list.layoutManager = LinearLayoutManager(parent.context, RecyclerView.HORIZONTAL, false)
+            vh.list.setRecycledViewPool(pool)
+            vh
+        }
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.contains(PAYLOAD_TILES) && holder is RowVH) {
+            holder.adapter?.notifyDataSetChanged()
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val item = items[position]) {
+            is HomeItem.Hero -> {
+                val h = holder as HeroVH
+                val d = item.details
+                h.title.text = d?.title ?: item.entry.name
+                h.meta.text = listOfNotNull(d?.year, d?.genre, d?.duration, d?.rating?.let { "★ $it" }).joinToString("  ·  ")
+                h.meta.visibility = if (h.meta.text.isNullOrBlank()) View.GONE else View.VISIBLE
+                h.plot.text = d?.plot.orEmpty()
+                val img = d?.backdrop ?: d?.poster ?: item.entry.icon
+                if (img.isNullOrBlank()) h.backdrop.setImageDrawable(null) else h.backdrop.load(img) { crossfade(true) }
+                h.button.setOnClickListener { onHero(item.entry) }
+                h.button.focusZoom(1.05f)
+            }
+            is HomeItem.Row -> {
+                val h = holder as RowVH
+                h.title.text = item.title
+                h.rowId = item.id
+                h.entries = item.entries
+                val wide = item.entries.firstOrNull()?.type == EntryType.LIVE || item.entries.firstOrNull()?.type == EntryType.EPISODE
+                val w = if (wide) 180 else 135
+                if (h.adapter == null || h.width != w) {
+                    h.width = w
+                    h.adapter = EntryAdapter(
+                        prefs,
+                        { e, _ -> onClick(e, h.entries, h.rowId) },
+                        onLongClick, info, w
+                    )
+                    h.list.adapter = h.adapter
+                }
+                h.adapter?.submit(item.entries)
+            }
+        }
+    }
+
+    override fun getItemCount() = items.size
+
+    companion object {
+        private const val PAYLOAD_TILES = "tiles"
+    }
 }
