@@ -91,20 +91,20 @@ object Channels {
     @Volatile private var lastOutput: Repo.SectionData? = null
 
     /** Ergebnis wiederverwenden, solange sich Liste und Einstellungen nicht geändert haben. */
-    fun process(data: Repo.SectionData, prefs: Prefs): Repo.SectionData {
-        val key = "${prefs.hideDead}|${prefs.dedupe}|${prefs.deadIds.hashCode()}|${prefs.hiddenChannels().keys.hashCode()}"
+    fun process(data: Repo.SectionData, prefs: Prefs, applyHidden: Boolean = true): Repo.SectionData {
+        val key = "$applyHidden|${prefs.hideDead}|${prefs.dedupe}|${prefs.deadIds.hashCode()}|${prefs.hiddenChannels().keys.hashCode()}"
         val cached = lastOutput
         if (cached != null && lastInput === data && lastKey == key) return cached
-        return processUncached(data, prefs).also {
+        return processUncached(data, prefs, applyHidden).also {
             lastInput = data; lastKey = key; lastOutput = it
         }
     }
 
-    private fun processUncached(data: Repo.SectionData, prefs: Prefs): Repo.SectionData {
+    private fun processUncached(data: Repo.SectionData, prefs: Prefs, applyHidden: Boolean): Repo.SectionData {
         val dead = prefs.deadIds
         var entries = data.entries
         val hidden = prefs.hiddenChannels().keys
-        if (hidden.isNotEmpty()) entries = entries.filter { groupKey(it) !in hidden }
+        if (applyHidden && hidden.isNotEmpty()) entries = entries.filter { groupKey(it) !in hidden }
         if (prefs.hideDead && dead.isNotEmpty()) entries = entries.filter { it.id !in dead }
 
         if (prefs.dedupe) {
@@ -125,17 +125,19 @@ object Channels {
         return Repo.SectionData(data.categories.filter { it.id in usedCats }, entries)
     }
 
+    data class CheckResult(val ok: Int, val dead: Int, val unknown: Int, val aborted: Boolean)
+
     /**
      * Prüft die Sender. Bei mehreren Versionen eines Senders wird von der besten (HD) abwärts
-     * geprüft, bis eine funktioniert – die schlechteren müssen dann nicht mehr getestet werden.
-     * @return Paar (funktionierend, defekt)
+     * geprüft, bis eine funktioniert. Nur eindeutig tote Sender werden markiert.
+     * Häufen sich unklare Antworten (Verbindung belegt), wird abgebrochen statt falsch zu markieren.
      */
     suspend fun check(
         api: XtreamApi,
         prefs: Prefs,
         entries: List<Entry>,
         progress: (done: Int, total: Int) -> Unit
-    ): Pair<Int, Int> = coroutineScope {
+    ): CheckResult = coroutineScope {
         val unique = entries.distinctBy { it.id }
         val groups: List<List<Entry>> = if (prefs.dedupe) {
             unique.groupBy { groupKey(it) }.values.map { g -> g.sortedByDescending { rank(it.name) } }
@@ -145,19 +147,33 @@ object Channels {
         val dead = HashSet(prefs.deadIds)
         val alive = HashSet<String>()
         val done = AtomicInteger(0)
+        val unknownInRow = AtomicInteger(0)
+        val unknownTotal = AtomicInteger(0)
+        val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
         val sem = Semaphore(prefs.maxConn.coerceIn(1, 3))
 
         groups.map { g ->
             async(Dispatchers.IO) {
                 sem.withPermit {
                     for (e in g) {
-                        // Während im Player etwas läuft, nicht prüfen (Anbieter erlauben oft nur 1 Verbindung)
-                        while (PlayerActivity.active) delay(3000)
-                        val ok = api.probe(api.urlFor(e))
-                        synchronized(dead) {
-                            if (ok) { dead.remove(e.id); alive.add(e.id) } else dead.add(e.id)
+                        if (aborted.get()) break
+                        // Während im Player etwas läuft, nicht prüfen
+                        while (PlayerActivity.active || MainActivity.previewActive) delay(3000)
+                        when (api.probe(api.urlFor(e))) {
+                            XtreamApi.Probe.OK -> {
+                                synchronized(dead) { dead.remove(e.id); alive.add(e.id) }
+                                unknownInRow.set(0)
+                                break
+                            }
+                            XtreamApi.Probe.DEAD -> {
+                                synchronized(dead) { dead.add(e.id) }
+                                unknownInRow.set(0)
+                            }
+                            XtreamApi.Probe.UNKNOWN -> {
+                                unknownTotal.incrementAndGet()
+                                if (unknownInRow.incrementAndGet() >= 8) aborted.set(true)
+                            }
                         }
-                        if (ok) break
                     }
                 }
                 progress(done.incrementAndGet(), groups.size)
@@ -165,8 +181,8 @@ object Channels {
         }.awaitAll()
 
         prefs.deadIds = dead
-        prefs.lastCheck = System.currentTimeMillis()
+        if (!aborted.get()) prefs.lastCheck = System.currentTimeMillis()
         val ids = unique.map { it.id }.toSet()
-        Pair(alive.size, dead.count { it in ids })
+        CheckResult(alive.size, dead.count { it in ids }, unknownTotal.get(), aborted.get())
     }
 }

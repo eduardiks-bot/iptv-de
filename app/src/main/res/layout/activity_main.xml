@@ -113,6 +113,131 @@
                     android:paddingBottom="16dp" />
             </LinearLayout>
 
+            <!-- Fernseher: Live-TV in drei Spalten -->
+            <LinearLayout
+                android:id="@+id/liveTv"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/liveCats"
+                    android:layout_width="210dp"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="8dp" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/liveChannels"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:clipToPadding="false"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="16dp" />
+
+                <LinearLayout
+                    android:layout_width="400dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="12dp"
+                    android:orientation="vertical">
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="225dp"
+                        android:background="#000000">
+
+                        <androidx.media3.ui.PlayerView
+                            xmlns:app="http://schemas.android.com/apk/res-auto"
+                            android:id="@+id/previewView"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:focusable="false"
+                            app:show_buffering="when_playing"
+                            app:use_controller="false" />
+
+                        <TextView
+                            android:id="@+id/previewHint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:text="Vorschau"
+                            android:textColor="@color/text_dim"
+                            android:textSize="14sp" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/pvName"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/text"
+                        android:textSize="20sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/pvTime"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textColor="@color/text_dim"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/pvTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/accent"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+
+                    <ProgressBar
+                        android:id="@+id/pvBar"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="4dp"
+                        android:layout_marginTop="6dp"
+                        android:max="100"
+                        android:progressBackgroundTint="#55FFFFFF"
+                        android:progressTint="@color/red" />
+
+                    <TextView
+                        android:id="@+id/pvDesc"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_marginTop="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:lineSpacingExtra="2dp"
+                        android:textColor="@color/text"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/pvNext"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/text_dim"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="OK = Vollbild · lange OK = Programm, Archiv, Favorit"
+                        android:textColor="@color/text_dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/homeList"
                 android:layout_width="match_parent"
@@ -172,6 +297,8 @@
             <TextView android:id="@+id/menuMovies" style="@style/MenuItem" android:text="🎬   Filme" />
             <TextView android:id="@+id/menuSeries" style="@style/MenuItem" android:text="🎞   Serien" />
             <TextView android:id="@+id/menuFav" style="@style/MenuItem" android:text="⭐   Mein Inhalt" />
+            <TextView android:id="@+id/menuEdit" style="@style/MenuItem" android:text="✏   Senderliste bearbeiten" />
+            <TextView android:id="@+id/menuReceive" style="@style/MenuItem" android:text="📲   Vom Handy übernehmen" />
             <TextView android:id="@+id/menuProfile" style="@style/MenuItem" android:text="👤   Profil" />
             <TextView android:id="@+id/btnSettings" style="@style/MenuItem" android:text="⚙   Einstellungen" />
         </LinearLayout>

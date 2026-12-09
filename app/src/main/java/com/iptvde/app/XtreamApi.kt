@@ -256,39 +256,55 @@ class XtreamApi(private val prefs: Prefs) {
         }.sortedBy { it.start }
     }
 
+    /** Ergebnis einer Senderprüfung */
+    enum class Probe { OK, DEAD, UNKNOWN }
+
     /**
      * Testet, ob ein Sender wirklich Daten liefert.
-     * Ein zweiter Versuch fängt kurze Aussetzer ab.
+     * Nur eindeutige Fälle gelten als "tot" (404/410 oder Stream ohne Daten).
+     * Belegte Verbindung, Sperre oder Zeitüberschreitung = UNKNOWN (Sender wird NICHT ausgeblendet).
      */
-    suspend fun probe(url: String): Boolean = withContext(Dispatchers.IO) {
-        repeat(2) { attempt ->
-            if (probeOnce(url)) return@withContext true
-            if (attempt == 0) delay(700)
+    suspend fun probe(url: String): Probe = withContext(Dispatchers.IO) {
+        val first = probeOnce(url)
+        if (first == Probe.OK) return@withContext Probe.OK
+        delay(800)
+        val second = probeOnce(url)
+        when {
+            second == Probe.OK -> Probe.OK
+            first == Probe.DEAD && second == Probe.DEAD -> Probe.DEAD
+            else -> Probe.UNKNOWN
         }
-        false
     }
 
-    private fun probeOnce(url: String): Boolean {
+    private fun probeOnce(url: String): Probe {
         var conn: java.net.HttpURLConnection? = null
         return try {
             conn = Net.open(url, connectTimeout = 7_000, readTimeout = 7_000)
-            if (conn.responseCode !in 200..299) return false
+            val code = conn.responseCode
+            when {
+                code == 404 || code == 410 -> return Probe.DEAD
+                code !in 200..299 -> return Probe.UNKNOWN // 401/403/429/5xx: meist "Verbindung belegt" oder Sperre
+            }
             val buf = ByteArray(4096)
             var total = 0
+            var ended = false
             conn.inputStream.use { input ->
                 while (total < buf.size) {
                     val n = input.read(buf, total, buf.size - total)
-                    if (n <= 0) break
+                    if (n <= 0) { ended = true; break }
                     total += n
                 }
             }
-            if (url.endsWith(".m3u8")) {
-                String(buf, 0, total).contains("#EXTM3U")
-            } else {
-                total >= 376 // mindestens zwei TS-Pakete
+            val ok = if (url.endsWith(".m3u8")) String(buf, 0, total).contains("#EXTM3U") else total >= 376
+            when {
+                ok -> Probe.OK
+                ended -> Probe.DEAD      // Server hat sauber "nichts" geliefert
+                else -> Probe.UNKNOWN
             }
+        } catch (e: java.net.SocketTimeoutException) {
+            Probe.UNKNOWN
         } catch (e: Exception) {
-            false
+            Probe.UNKNOWN
         } finally {
             conn?.disconnect()
         }

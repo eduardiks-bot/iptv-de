@@ -88,6 +88,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("lastCheck", 0L)
         set(v) = sp.edit().putLong("lastCheck", v).apply()
 
+    /** Fernseher: Live-Vorschau des markierten Senders */
+    var tvPreview: Boolean
+        get() = bool("tvPreview", true)
+        set(v) = putBool("tvPreview", v)
+
     // ---------- Start / Updates ----------
     var autoStartLast: Boolean
         get() = bool("autoStartLast", false)
@@ -106,6 +111,16 @@ class Prefs(context: Context) {
     var maxConn: Int
         get() = sp.getInt("maxConn", 1)
         set(v) = sp.edit().putInt("maxConn", v).apply()
+
+    /**
+     * Einmalige Korrektur: Ältere Versionen haben bei belegter Verbindung funktionierende Sender
+     * als "tot" markiert. Diese Liste wird einmal gelöscht.
+     */
+    fun migrate() {
+        if (!sp.getBoolean("deadReset2", false)) {
+            sp.edit().putStringSet("deadIds", emptySet()).putLong("lastCheck", 0L).putBoolean("deadReset2", true).apply()
+        }
+    }
 
     val isConfigured: Boolean
         get() = server.isNotBlank() && user.isNotBlank() && pass.isNotBlank()

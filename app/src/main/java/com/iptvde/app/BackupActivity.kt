@@ -60,6 +60,15 @@ class BackupActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnShare).setOnClickListener { share() }
         listOf(R.id.btnReceive, R.id.btnSend, R.id.btnExport, R.id.btnImport, R.id.btnShare)
             .forEach { findViewById<View>(it).focusZoom(1.04f) }
+        // Am TV aus dem Menü "Vom Handy übernehmen": Empfang sofort starten
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_AUTO_RECEIVE, false)) {
+            startReceiving()
+            btnReceive.requestFocus()
+        }
+    }
+
+    companion object {
+        const val EXTRA_AUTO_RECEIVE = "auto_receive"
     }
 
     override fun onDestroy() {

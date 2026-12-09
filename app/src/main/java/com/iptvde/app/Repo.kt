@@ -3,9 +3,16 @@ package com.iptvde.app
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import android.util.JsonReader
+import android.util.JsonToken
+import android.util.JsonWriter
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 
 /**
  * Hält die Listen im Speicher und zusätzlich als Datei,
@@ -65,40 +72,138 @@ object Repo {
         }
     }
 
+    /*
+     * Lesen und Schreiben als Datenstrom (JsonReader/JsonWriter) statt als ein riesiger Text:
+     * braucht nur einen Bruchteil des Arbeitsspeichers – wichtig für TV-Boxen mit wenig RAM.
+     */
+
     private suspend fun readDisk(f: File, sig: String, maxAge: Long): SectionData? = withContext(Dispatchers.IO) {
+        if (!f.exists()) return@withContext null
         try {
-            if (!f.exists()) return@withContext null
-            val o = JSONObject(f.readText())
-            if (o.optString("sig") != sig) return@withContext null
-            if (System.currentTimeMillis() - o.optLong("time") > maxAge) return@withContext null
-            val cats = o.getJSONArray("cats")
-            val items = o.getJSONArray("items")
-            SectionData(
-                (0 until cats.length()).map {
-                    val c = cats.getJSONArray(it)
-                    Category(c.getString(0), c.getString(1))
-                },
-                (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let { j -> Entry.fromJson(j) } }
-            )
-        } catch (e: Exception) {
-            null
+            JsonReader(BufferedReader(InputStreamReader(FileInputStream(f), Charsets.UTF_8), 64 * 1024)).use { r ->
+                var fileSig = ""
+                var time = 0L
+                val cats = ArrayList<Category>()
+                val items = ArrayList<Entry>()
+                r.beginObject()
+                while (r.hasNext()) {
+                    when (r.nextName()) {
+                        "sig" -> {
+                            fileSig = r.nextString()
+                            if (fileSig != sig) return@withContext null
+                        }
+                        "time" -> {
+                            time = r.nextLong()
+                            if (System.currentTimeMillis() - time > maxAge) return@withContext null
+                        }
+                        "cats" -> {
+                            r.beginArray()
+                            while (r.hasNext()) {
+                                r.beginArray()
+                                val id = r.nextString()
+                                val name = r.nextString()
+                                while (r.hasNext()) r.skipValue()
+                                r.endArray()
+                                cats += Category(id, name)
+                            }
+                            r.endArray()
+                        }
+                        "items" -> {
+                            r.beginArray()
+                            while (r.hasNext()) readEntry(r)?.let { items += it }
+                            r.endArray()
+                        }
+                        else -> r.skipValue()
+                    }
+                }
+                r.endObject()
+                if (fileSig != sig) null else SectionData(cats, items)
+            }
+        } catch (e: Throwable) {
+            null // auch OutOfMemoryError: dann lieber neu vom Server laden
         }
     }
 
+    private fun JsonReader.str(): String? {
+        if (peek() == JsonToken.NULL) { nextNull(); return null }
+        return nextString()
+    }
+
+    private fun readEntry(r: JsonReader): Entry? {
+        var type: EntryType? = null
+        var id: String? = null
+        var name = ""
+        var icon: String? = null
+        var cat = ""
+        var ext: String? = null
+        var arch = 0
+        var epg: String? = null
+        var added = 0L
+        var sid: String? = null
+        var year = 0
+        var rating = 0.0
+        var genre: String? = null
+        r.beginObject()
+        while (r.hasNext()) {
+            when (r.nextName()) {
+                "type" -> type = r.str()?.let { runCatching { EntryType.valueOf(it) }.getOrNull() }
+                "id" -> id = r.str()
+                "name" -> name = r.str().orEmpty()
+                "icon" -> icon = r.str()?.ifBlank { null }
+                "cat" -> cat = r.str().orEmpty()
+                "ext" -> ext = r.str()?.ifBlank { null }
+                "arch" -> arch = r.str()?.toIntOrNull() ?: 0
+                "epg" -> epg = r.str()?.ifBlank { null }
+                "add" -> added = r.str()?.toLongOrNull() ?: 0L
+                "sid" -> sid = r.str()?.ifBlank { null }
+                "yr" -> year = r.str()?.toIntOrNull() ?: 0
+                "rt" -> rating = r.str()?.toDoubleOrNull()?.takeIf { !it.isNaN() } ?: 0.0
+                "gn" -> genre = r.str()?.ifBlank { null }
+                else -> r.skipValue()
+            }
+        }
+        r.endObject()
+        val t = type ?: return null
+        val i = id ?: return null
+        return Entry(t, i, name, icon, cat, ext, arch, epg, added, sid, year, rating, genre)
+    }
+
     private suspend fun writeDisk(f: File, sig: String, d: SectionData) = withContext(Dispatchers.IO) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
         try {
-            val cats = JSONArray()
-            d.categories.forEach { cats.put(JSONArray().put(it.id).put(it.name)) }
-            val items = JSONArray()
-            d.entries.forEach { items.put(it.toJson()) }
-            val o = JSONObject().put("sig", sig).put("time", System.currentTimeMillis())
-                .put("cats", cats).put("items", items)
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(o.toString())
+            JsonWriter(BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8), 64 * 1024)).use { w ->
+                w.beginObject()
+                w.name("sig").value(sig)
+                w.name("time").value(System.currentTimeMillis())
+                w.name("cats").beginArray()
+                d.categories.forEach { w.beginArray().value(it.id).value(it.name).endArray() }
+                w.endArray()
+                w.name("items").beginArray()
+                d.entries.forEach { e ->
+                    w.beginObject()
+                    w.name("type").value(e.type.name)
+                    w.name("id").value(e.id)
+                    w.name("name").value(e.name)
+                    w.name("icon").value(e.icon ?: "")
+                    w.name("cat").value(e.categoryId)
+                    w.name("ext").value(e.ext ?: "")
+                    w.name("arch").value(e.archiveDays.toLong())
+                    w.name("epg").value(e.epgId ?: "")
+                    w.name("add").value(e.added)
+                    w.name("sid").value(e.seriesId ?: "")
+                    w.name("yr").value(e.year.toLong())
+                    w.name("rt").value(e.rating)
+                    w.name("gn").value(e.genre ?: "")
+                    w.endObject()
+                }
+                w.endArray()
+                w.endObject()
+            }
             if (!tmp.renameTo(f)) {
                 tmp.copyTo(f, overwrite = true); tmp.delete()
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            tmp.delete()
         }
     }
 }

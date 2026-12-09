@@ -85,9 +85,22 @@ object Updater {
                 "Bitte „Unbekannte Apps installieren“ für IPTV DE erlauben und dann das Update erneut starten.",
                 Toast.LENGTH_LONG
             ).show()
-            activity.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
-            )
+            try {
+                activity.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
+                )
+            } catch (e: Exception) {
+                // Manche TV-Boxen haben diese Einstellungsseite nicht
+                try {
+                    activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                } catch (e2: Exception) {
+                    Toast.makeText(
+                        activity,
+                        "Bitte in den TV-Einstellungen unter Sicherheit/Apps „Unbekannte Quellen“ für IPTV DE erlauben.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
             return
         }
         val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)

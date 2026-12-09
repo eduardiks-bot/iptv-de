@@ -18,6 +18,14 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -77,13 +85,35 @@ class MainActivity : AppCompatActivity() {
         if (::entryAdapter.isInitialized) {
             // Kacheln nur neu zeichnen, wenn das EPG fertig ist (sonst springt auf dem TV der Fokus)
             if (Epg.status.startsWith("EPG:")) {
-                if (section == Section.HOME) homeAdapter.refreshTiles() else entryAdapter.notifyItemRangeChanged(0, entryAdapter.itemCount)
+                when {
+                    section == Section.HOME -> homeAdapter.refreshTiles()
+                    tvLive() -> { liveRowAdapter.refresh(); focusedLive?.let { showLiveInfo(it, focusedLivePos) } }
+                    else -> entryAdapter.notifyItemRangeChanged(0, entryAdapter.itemCount)
+                }
             }
             if (checkJob?.isActive != true) showStatus()
         }
     }
     private var tv = false
     private var firstFocusDone = false
+
+    // ----- Fernseher: Live-TV in drei Spalten -----
+    private var liveTv: View? = null
+    private var liveCats: RecyclerView? = null
+    private var liveChannels: RecyclerView? = null
+    private var previewView: PlayerView? = null
+    private var previewHint: TextView? = null
+    private lateinit var liveRowAdapter: LiveRowAdapter
+    private lateinit var liveCatAdapter: CategoryAdapter
+    private var preview: ExoPlayer? = null
+    private var previewEntry: Entry? = null
+    private var focusedLive: Entry? = null
+    private var focusedLivePos = 0
+    private val previewRun = Runnable { startPreview() }
+    private var catFocusRun: Runnable? = null
+
+    /** Live-TV im TV-Layout (drei Spalten) aktiv? */
+    private fun tvLive() = tv && liveTv != null && section == Section.LIVE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -137,6 +167,13 @@ class MainActivity : AppCompatActivity() {
             closeMenu(); startActivity(Intent(this@MainActivity, SearchActivity::class.java))
         }
         findViewById<View>(R.id.menuProfile).setOnClickListener { closeMenu(); profileDialog() }
+        findViewById<View>(R.id.menuEdit).setOnClickListener {
+            closeMenu(); startActivity(Intent(this@MainActivity, ChannelEditorActivity::class.java))
+        }
+        findViewById<View>(R.id.menuReceive).setOnClickListener {
+            closeMenu()
+            startActivity(Intent(this@MainActivity, BackupActivity::class.java).putExtra(BackupActivity.EXTRA_AUTO_RECEIVE, true))
+        }
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
@@ -167,11 +204,7 @@ class MainActivity : AppCompatActivity() {
 
         // Kategorien + Raster
         categoryList.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
-        categoryAdapter = CategoryAdapter { c ->
-            selectedCategory = c.id
-            categoryAdapter.select(c.id)
-            updateEntries()
-        }
+        categoryAdapter = CategoryAdapter({ c -> selectCategory(c.id) })
         categoryList.adapter = categoryAdapter
 
         val grid = GridLayoutManager(this, 4)
@@ -179,6 +212,8 @@ class MainActivity : AppCompatActivity() {
         entryAdapter = EntryAdapter(prefs, ::openEntry, ::onLongPress, ::tileInfo, numbered = true)
         entryGrid.adapter = entryAdapter
         entryGrid.setHasFixedSize(true)
+        liveTv = findViewById(R.id.liveTv)
+        if (tv && liveTv != null) setupTvLive() else liveTv = null
         entryGrid.setItemViewCacheSize(24)
         homeList.setItemViewCacheSize(8)
         // Raster in 150-dp-Spalten; Senderkarten sind doppelt so breit
@@ -200,6 +235,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         Epg.addListener(epgListener)
+        showCrashReport()
         val wantAutoStart = savedInstanceState == null && prefs.autoStartLast
         showSection(Section.HOME)
         homeList.requestFocus()
@@ -216,6 +252,7 @@ class MainActivity : AppCompatActivity() {
      */
     override fun onStop() {
         super.onStop()
+        stopPreview()
         if (checkJob?.isActive == true && !PlayerActivity.active) {
             checkJob?.cancel()
             btnCheck.text = "✓ Prüfen"
@@ -238,6 +275,11 @@ class MainActivity : AppCompatActivity() {
             Section.FAVORITES -> showSection(Section.FAVORITES)
             Section.LIVE -> rawLive?.let { applyLive(it, keepCategory = true) } ?: entryAdapter.refreshFavorites()
             else -> entryAdapter.refreshFavorites()
+        }
+        // Vorschau wieder starten, wenn man aus dem Vollbild zurückkommt
+        if (tvLive() && focusedLive != null) {
+            handler.removeCallbacks(previewRun)
+            handler.postDelayed(previewRun, 1200)
         }
     }
 
@@ -284,14 +326,17 @@ class MainActivity : AppCompatActivity() {
             Section.SERIES -> "Serien"
             Section.FAVORITES -> "Mein Inhalt"
         }
-        categoryList.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
+        val tvLiveNow = tv && liveTv != null && s == Section.LIVE
+        categoryList.visibility = if (s == Section.HOME || tvLiveNow) View.GONE else View.VISIBLE
+        liveTv?.visibility = if (tvLiveNow) View.VISIBLE else View.GONE
+        if (!tvLiveNow) stopPreview()
         btnCheck.visibility = if (s == Section.LIVE) View.VISIBLE else View.GONE
         btnSort.visibility = if (s == Section.MOVIES || s == Section.SERIES) View.VISIBLE else View.GONE
         updateSortButton()
         // Auf dem TV ist Tippen mühsam: dort über 🔍 (eigene Suche) statt Suchfeld
         search.visibility = if (s == Section.HOME || tv) View.GONE else View.VISIBLE
         homeList.visibility = if (s == Section.HOME) View.VISIBLE else View.GONE
-        browse.visibility = if (s == Section.HOME) View.GONE else View.VISIBLE
+        browse.visibility = if (s == Section.HOME || tvLiveNow) View.GONE else View.VISIBLE
         loadJob?.cancel()
 
         when (s) {
@@ -438,8 +483,10 @@ class MainActivity : AppCompatActivity() {
         if (section != Section.LIVE) return
         val d = Channels.process(raw, prefs)
         data = d
-        if (!keepCategory || d.categories.none { it.id == selectedCategory }) selectedCategory = ALL
-        categoryAdapter.submit(listOf(Category(ALL, "Alle")) + d.categories, selectedCategory)
+        val cats = listOf(Category(ALL, "Alle Sender"), Category(LIVE_FAV, "★ Favoriten")) + d.categories
+        if (!keepCategory || cats.none { it.id == selectedCategory }) selectedCategory = ALL
+        categoryAdapter.submit(cats, selectedCategory)
+        if (::liveCatAdapter.isInitialized) liveCatAdapter.submit(cats, selectedCategory)
         updateEntries(scrollTop = !keepCategory)
     }
 
@@ -449,6 +496,9 @@ class MainActivity : AppCompatActivity() {
         var list = d.entries
         if (q.isNotEmpty()) {
             list = list.filter { XtreamApi.norm(it.name).contains(q) }
+        } else if (section == Section.LIVE && selectedCategory == LIVE_FAV) {
+            val byId = list.associateBy { it.id }
+            list = prefs.favorites().filter { it.type == EntryType.LIVE }.map { f -> byId[f.id] ?: f }
         } else if (section == Section.FAVORITES && selectedCategory == CONTINUE) {
             list = prefs.continueList().map { r -> r.entry.copy(name = r.label, icon = r.entry.icon ?: r.cover) }
         } else if (selectedCategory != ALL) {
@@ -460,8 +510,13 @@ class MainActivity : AppCompatActivity() {
         }
         if (selectedCategory == ALL || q.isNotEmpty()) list = list.distinctBy { it.key }
         list = applyListFilter(list)
-        entryAdapter.submit(list)
-        if (scrollTop) entryGrid.scrollToPosition(0)
+        if (tvLive()) {
+            liveRowAdapter.submit(list)
+            if (scrollTop) liveChannels?.scrollToPosition(0)
+        } else {
+            entryAdapter.submit(list)
+            if (scrollTop) entryGrid.scrollToPosition(0)
+        }
         lastCount = "${list.size} Einträge"
         if (section == Section.MOVIES || section == Section.SERIES) {
             val f = filterFor(section)
@@ -494,7 +549,8 @@ class MainActivity : AppCompatActivity() {
     private fun openEntry(e: Entry, position: Int) {
         when (e.type) {
             EntryType.LIVE -> {
-                val lives = entryAdapter.items.filter { it.type == EntryType.LIVE }
+                stopPreview()
+                val lives = currentLives()
                 Playback.playLive(this, api, lives, lives.indexOfFirst { it.key == e.key }.coerceAtLeast(0))
             }
             EntryType.MOVIE -> openDetails(e)
@@ -533,7 +589,8 @@ class MainActivity : AppCompatActivity() {
         when (e.type) {
             EntryType.LIVE -> {
                 acts += "▶ Live ansehen" to {
-                    val list = if (section == Section.HOME) listOf(e) else entryAdapter.items.filter { it.type == EntryType.LIVE }
+                    stopPreview()
+                    val list = if (section == Section.HOME) listOf(e) else currentLives()
                     Playback.playLive(this, api, list, list.indexOfFirst { it.key == e.key }.coerceAtLeast(0))
                 }
                 val label = if (e.archiveDays > 0) "📅 Programm & Archiv (${e.archiveDays} Tage)" else "📅 Programm"
@@ -581,7 +638,10 @@ class MainActivity : AppCompatActivity() {
                 data = Repo.SectionData(data?.categories ?: emptyList(), prefs.favorites())
                 updateEntries(scrollTop = false)
             }
-            else -> entryAdapter.refreshFavorites()
+            else -> {
+                entryAdapter.refreshFavorites()
+                if (tvLive()) liveRowAdapter.refresh()
+            }
         }
     }
 
@@ -615,12 +675,159 @@ class MainActivity : AppCompatActivity() {
     private fun jumpToNumber() {
         val n = numberBuffer.toIntOrNull()
         numberBuffer = ""
-        val lives = entryAdapter.items.filter { it.type == EntryType.LIVE }
+        val lives = currentLives()
         if (n != null && n in 1..lives.size) {
+            stopPreview()
             Playback.playLive(this, api, lives, n - 1)
         } else {
             status.text = "Keinen Sender mit Nummer $n in dieser Liste"
         }
+    }
+
+    // ===================== Fernseher: Live-TV mit Vorschau =====================
+
+    private fun selectCategory(id: String) {
+        selectedCategory = id
+        categoryAdapter.select(id)
+        if (::liveCatAdapter.isInitialized) liveCatAdapter.select(id)
+        updateEntries()
+    }
+
+    private fun currentLives(): List<Entry> =
+        if (tvLive()) liveRowAdapter.items else entryAdapter.items.filter { it.type == EntryType.LIVE }
+
+    private fun setupTvLive() {
+        val cats = findViewById<RecyclerView>(R.id.liveCats)
+        val chans = findViewById<RecyclerView>(R.id.liveChannels)
+        liveCats = cats
+        liveChannels = chans
+        previewView = findViewById(R.id.previewView)
+        previewHint = findViewById(R.id.previewHint)
+
+        cats.layoutManager = LinearLayoutManager(this)
+        liveCatAdapter = CategoryAdapter(
+            { c -> selectCategory(c.id) },
+            { c ->
+                // Kategorie nach kurzem Verweilen automatisch auswählen
+                catFocusRun?.let { handler.removeCallbacks(it) }
+                val r = Runnable { if (selectedCategory != c.id) selectCategory(c.id) }
+                catFocusRun = r
+                handler.postDelayed(r, 350)
+            }
+        )
+        cats.adapter = liveCatAdapter
+
+        chans.layoutManager = LinearLayoutManager(this)
+        liveRowAdapter = LiveRowAdapter(prefs, { e, _ -> openEntry(e, 0) }, ::onLongPress, ::onLiveFocused)
+        chans.adapter = liveRowAdapter
+        chans.setItemViewCacheSize(20)
+    }
+
+    private fun onLiveFocused(e: Entry, pos: Int) {
+        focusedLive = e
+        focusedLivePos = pos
+        showLiveInfo(e, pos)
+        handler.removeCallbacks(previewRun)
+        if (prefs.tvPreview && checkJob?.isActive != true) handler.postDelayed(previewRun, 900)
+    }
+
+    private fun showLiveInfo(e: Entry, pos: Int) {
+        val (cur, next) = Epg.nowNext(e)
+        findViewById<TextView>(R.id.pvName)?.text = "${pos + 1}  ${e.name}"
+        findViewById<TextView>(R.id.pvTime)?.text = cur?.let { "Jetzt · ${EpgActivity.hm(it.start)} – ${EpgActivity.hm(it.stop)}" }
+            ?: if (e.archiveDays > 0) "⏪ Archiv: ${e.archiveDays} Tage" else ""
+        findViewById<TextView>(R.id.pvTitle)?.text = cur?.title ?: "Kein Programm verfügbar"
+        findViewById<TextView>(R.id.pvDesc)?.text = cur?.desc.orEmpty()
+        findViewById<TextView>(R.id.pvNext)?.text = next?.let { "Danach · ${EpgActivity.hm(it.start)}  ${it.title}" }.orEmpty()
+        findViewById<ProgressBar>(R.id.pvBar)?.let { bar ->
+            val now = System.currentTimeMillis()
+            if (cur != null && cur.stop > cur.start) {
+                bar.visibility = View.VISIBLE
+                bar.progress = (((now - cur.start) * 100) / (cur.stop - cur.start)).toInt().coerceIn(0, 100)
+            } else bar.visibility = View.INVISIBLE
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun startPreview() {
+        val e = focusedLive ?: return
+        val pv = previewView ?: return
+        if (!tvLive() || PlayerActivity.active || !prefs.tvPreview) return
+        if (previewEntry?.id == e.id && preview != null) return
+        val p = preview ?: run {
+            val http = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setUserAgent(XtreamApi.USER_AGENT)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(20_000)
+            val lc = DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 20_000, 800, 2_000).build()
+            ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+                .setLoadControl(lc)
+                .build().also { pl ->
+                    pl.addListener(object : Player.Listener {
+                        override fun onPlaybackStateChanged(state: Int) {
+                            if (state == Player.STATE_READY) previewHint?.visibility = View.GONE
+                        }
+                        override fun onPlayerError(error: PlaybackException) {
+                            previewHint?.text = "Vorschau nicht verfügbar"
+                            previewHint?.visibility = View.VISIBLE
+                        }
+                    })
+                    preview = pl
+                    pv.player = pl
+                }
+        }
+        previewHint?.text = "Vorschau lädt …"
+        previewHint?.visibility = View.VISIBLE
+        p.setMediaItem(MediaItem.fromUri(api.urlFor(e)))
+        p.prepare()
+        p.playWhenReady = true
+        previewEntry = e
+        previewActive = true
+    }
+
+    /** Vorschau beenden – gibt die (oft einzige) Verbindung frei, z. B. vor dem Vollbild. */
+    private fun stopPreview() {
+        handler.removeCallbacks(previewRun)
+        preview?.release()
+        preview = null
+        previewView?.player = null
+        previewEntry = null
+        previewActive = false
+        previewHint?.text = "Vorschau"
+        previewHint?.visibility = View.VISIBLE
+    }
+
+    // ===================== Absturzbericht =====================
+
+    /** Ist die App beim letzten Mal abgestürzt? Dann den Bericht zeigen (zum Abfotografieren/Teilen). */
+    private fun showCrashReport() {
+        val report = CrashLog.takeLast(this) ?: return
+        val tv = TextView(this).apply {
+            text = report
+            textSize = 11f
+            setTextIsSelectable(true)
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.text))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this)
+            .setTitle("Die App ist beim letzten Mal abgestürzt")
+            .setMessage("Bitte ein Foto von diesem Bericht machen oder ihn teilen und an Claude schicken.")
+            .setView(scroll)
+            .setPositiveButton("Teilen") { _, _ ->
+                try {
+                    startActivity(Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report),
+                        "Absturzbericht teilen"
+                    ))
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Teilen ist auf diesem Gerät nicht möglich – bitte abfotografieren.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Schließen", null)
+            .show()
     }
 
     // ===================== Seitenmenü =====================
@@ -649,7 +856,11 @@ class MainActivity : AppCompatActivity() {
         if (!menuOpen()) return
         sideMenu.visibility = View.GONE
         menuShade.visibility = View.GONE
-        if (section == Section.HOME) homeList.requestFocus() else entryGrid.requestFocus()
+        when {
+            section == Section.HOME -> homeList.requestFocus()
+            tvLive() -> liveChannels?.requestFocus()
+            else -> entryGrid.requestFocus()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -747,6 +958,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Senderprüfung starten bzw. abbrechen. */
     private fun toggleCheck(auto: Boolean) {
+        stopPreview()
         if (checkJob?.isActive == true) {
             if (auto) return
             checkJob?.cancel()
@@ -773,19 +985,26 @@ class MainActivity : AppCompatActivity() {
         if (!auto || section == Section.LIVE) status.text = "Prüfe Sender …"
         checkJob = lifecycleScope.launch {
             try {
-                val (ok, bad) = Channels.check(api, prefs, raw.entries) { done, total ->
+                val r = Channels.check(api, prefs, raw.entries) { done, total ->
                     runOnUiThread {
                         if (section == Section.LIVE) status.text = "Prüfe Sender $done / $total … (✕ Stopp zum Abbrechen)"
                     }
                 }
                 btnCheck.text = "✓ Prüfen"
+                val msg = when {
+                    r.aborted -> "Prüfung abgebrochen: Der Anbieter antwortet nicht eindeutig – wahrscheinlich ist deine Verbindung " +
+                        "gerade auf einem anderen Gerät belegt. Bitte später erneut prüfen, wenn nichts anderes läuft."
+                    else -> "Prüfung fertig: ${r.ok} funktionieren, ${r.dead} sind sicher tot" +
+                        (if (prefs.hideDead) " (ausgeblendet)" else "") +
+                        (if (r.unknown > 0) ", ${r.unknown} unklar (bleiben sichtbar)." else ".")
+                }
                 if (section == Section.LIVE) {
                     applyLive(raw, keepCategory = true)
-                    status.text = "Prüfung fertig: $ok funktionieren, $bad gehen nicht" +
-                        if (prefs.hideDead) " (ausgeblendet)." else "."
+                    status.text = msg
                 } else if (section == Section.HOME) {
                     renderHome()
                 }
+                if (!auto) Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) {
                 btnCheck.text = "✓ Prüfen"
                 if (section == Section.LIVE) applyLive(raw, keepCategory = true)
@@ -905,6 +1124,10 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val ALL = "__all__"
         private const val CONTINUE = "__continue__"
+        private const val LIVE_FAV = "__livefav__"
+
+        /** true, solange die TV-Vorschau läuft (Senderprüfung pausiert dann) */
+        @Volatile var previewActive = false
         private val SORTS = arrayOf(
             "Neu hinzugefügt", "Titel A–Z", "Jahr: neueste zuerst", "Jahr: älteste zuerst", "Bewertung: beste zuerst"
         )

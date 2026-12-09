@@ -31,6 +31,7 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var cbAutoStart: CheckBox
     private lateinit var cbAutoUpdate: CheckBox
     private lateinit var etStrip: EditText
+    private lateinit var cbPreview: CheckBox
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
 
@@ -54,6 +55,8 @@ class LoginActivity : AppCompatActivity() {
         cbAutoStart = findViewById(R.id.cbAutoStart)
         cbAutoUpdate = findViewById(R.id.cbAutoUpdate)
         etStrip = findViewById(R.id.etStrip)
+        cbPreview = findViewById(R.id.cbPreview)
+        cbPreview.isChecked = prefs.tvPreview
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
 
@@ -186,6 +189,7 @@ class LoginActivity : AppCompatActivity() {
         prefs.autoCheck = cbAutoCheck.isChecked
         prefs.autoStartLast = cbAutoStart.isChecked
         prefs.autoUpdate = cbAutoUpdate.isChecked
+        prefs.tvPreview = cbPreview.isChecked
         val strip = etStrip.text.toString().trim()
         if (strip != prefs.nameStrip) {
             prefs.nameStrip = strip

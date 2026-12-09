@@ -13,11 +13,23 @@ import coil.memory.MemoryCache
 /** App-weite Einstellungen: schneller Bild-Zwischenspeicher für Senderlogos und Cover. */
 class IptvApp : Application(), ImageLoaderFactory {
 
+    override fun onCreate() {
+        super.onCreate()
+        CrashLog.install(this)
+        Prefs(this).migrate()
+    }
+
+    /** Wenig Arbeitsspeicher (typisch für günstige TV-Boxen)? */
+    private fun lowMemoryDevice(): Boolean {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return false
+        return am.isLowRamDevice || am.memoryClass <= 192
+    }
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .crossfade(false)                 // keine Überblend-Animation: spart Leistung auf TV-Boxen
         .allowRgb565(true)                // halber Speicher pro Bild
         .respectCacheHeaders(false)       // Logos dauerhaft zwischenspeichern, egal was der Server sagt
-        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.20).build() }
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (lowMemoryDevice()) 0.10 else 0.20).build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(cacheDir.resolve("images"))

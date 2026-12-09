@@ -172,6 +172,8 @@
             <TextView android:id="@+id/menuMovies" style="@style/MenuItem" android:text="🎬   Filme" />
             <TextView android:id="@+id/menuSeries" style="@style/MenuItem" android:text="🎞   Serien" />
             <TextView android:id="@+id/menuFav" style="@style/MenuItem" android:text="⭐   Mein Inhalt" />
+            <TextView android:id="@+id/menuEdit" style="@style/MenuItem" android:text="✏   Senderliste bearbeiten" />
+            <TextView android:id="@+id/menuReceive" style="@style/MenuItem" android:text="📲   Vom Handy übernehmen" />
             <TextView android:id="@+id/menuProfile" style="@style/MenuItem" android:text="👤   Profil" />
             <TextView android:id="@+id/btnSettings" style="@style/MenuItem" android:text="⚙   Einstellungen" />
         </LinearLayout>

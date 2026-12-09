@@ -52,6 +52,11 @@
             android:exported="false" />
 
         <activity
+            android:name=".ChannelEditorActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".SearchActivity"
             android:exported="false"
             android:windowSoftInputMode="stateVisible|adjustResize" />

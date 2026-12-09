@@ -20,7 +20,9 @@ fun View.focusZoom(scale: Float = 1.06f) {
 fun View.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
 class CategoryAdapter(
-    private val onClick: (Category) -> Unit
+    private val onClick: (Category) -> Unit,
+    /** Fernseher: Kategorie schon beim Darüberfahren auswählen */
+    private val onFocus: ((Category) -> Unit)? = null
 ) : RecyclerView.Adapter<CategoryAdapter.VH>() {
 
     private var items: List<Category> = emptyList()
@@ -44,8 +46,9 @@ class CategoryAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_category, parent, false)
         val lm = (parent as? RecyclerView)?.layoutManager as? LinearLayoutManager
-        if (lm?.orientation == RecyclerView.HORIZONTAL) {
-            v.layoutParams = v.layoutParams.apply { width = ViewGroup.LayoutParams.WRAP_CONTENT }
+        v.layoutParams = v.layoutParams.apply {
+            width = if (lm?.orientation == RecyclerView.HORIZONTAL) ViewGroup.LayoutParams.WRAP_CONTENT
+            else ViewGroup.LayoutParams.MATCH_PARENT
         }
         return VH(v)
     }
@@ -55,7 +58,14 @@ class CategoryAdapter(
         holder.text.text = c.name
         holder.itemView.isSelected = c.id == selectedId
         holder.itemView.setOnClickListener { onClick(c) }
-        holder.itemView.focusZoom(1.03f)
+        if (onFocus != null) {
+            holder.itemView.setOnFocusChangeListener { v, has ->
+                v.animate().scaleX(if (has) 1.03f else 1f).scaleY(if (has) 1.03f else 1f).setDuration(120).start()
+                if (has) onFocus.invoke(c)
+            }
+        } else {
+            holder.itemView.focusZoom(1.03f)
+        }
     }
 
     override fun getItemCount() = items.size
@@ -165,6 +175,65 @@ class EntryAdapter(
         const val TYPE_TILE = 0
         const val TYPE_CARD = 1
     }
+}
+
+// ===================== TV: Senderliste (mittlere Spalte) =====================
+
+class LiveRowAdapter(
+    private val prefs: Prefs,
+    private val onClick: (Entry, Int) -> Unit,
+    private val onLongClick: (Entry) -> Unit,
+    private val onFocused: (Entry, Int) -> Unit
+) : RecyclerView.Adapter<LiveRowAdapter.VH>() {
+
+    var items: List<Entry> = emptyList()
+        private set
+    private var favKeys: Set<String> = emptySet()
+
+    class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val num: TextView = v.findViewById(R.id.num)
+        val logo: ImageView = v.findViewById(R.id.logo)
+        val name: TextView = v.findViewById(R.id.name)
+        val now: TextView = v.findViewById(R.id.now)
+        val bar: ProgressBar = v.findViewById(R.id.bar)
+        val marks: TextView = v.findViewById(R.id.marks)
+    }
+
+    fun submit(list: List<Entry>) {
+        items = list
+        favKeys = prefs.favorites().map { it.key }.toSet()
+        notifyDataSetChanged()
+    }
+
+    fun refresh() {
+        favKeys = prefs.favorites().map { it.key }.toSet()
+        notifyItemRangeChanged(0, itemCount)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row, parent, false))
+
+    override fun onBindViewHolder(h: VH, position: Int) {
+        val e = items[position]
+        h.num.text = (position + 1).toString()
+        h.name.text = e.name
+        if (e.icon.isNullOrBlank()) h.logo.setImageResource(R.drawable.placeholder)
+        else h.logo.load(e.icon) { placeholder(R.drawable.placeholder); error(R.drawable.placeholder) }
+        val ti = Playback.tileInfo(prefs, e)
+        h.now.text = ti?.text ?: "Kein Programm verfügbar"
+        val pct = ti?.progress
+        h.bar.visibility = if (pct != null) View.VISIBLE else View.INVISIBLE
+        h.bar.progress = pct ?: 0
+        h.marks.text = listOfNotNull(
+            if (e.key in favKeys) "★" else null,
+            if (e.archiveDays > 0) "⏪" else null
+        ).joinToString(" ")
+        h.itemView.setOnClickListener { onClick(e, h.bindingAdapterPosition) }
+        h.itemView.setOnLongClickListener { onLongClick(e); true }
+        h.itemView.setOnFocusChangeListener { _, has -> if (has) onFocused(e, h.bindingAdapterPosition) }
+    }
+
+    override fun getItemCount() = items.size
 }
 
 // ===================== Startseite =====================
