@@ -78,50 +78,59 @@ object Repo {
      */
 
     private suspend fun readDisk(f: File, sig: String, maxAge: Long): SectionData? = withContext(Dispatchers.IO) {
-        if (!f.exists()) return@withContext null
-        try {
-            JsonReader(BufferedReader(InputStreamReader(FileInputStream(f), Charsets.UTF_8), 64 * 1024)).use { r ->
-                var fileSig = ""
-                var time = 0L
-                val cats = ArrayList<Category>()
-                val items = ArrayList<Entry>()
-                r.beginObject()
-                while (r.hasNext()) {
-                    when (r.nextName()) {
-                        "sig" -> {
-                            fileSig = r.nextString()
-                            if (fileSig != sig) return@withContext null
-                        }
-                        "time" -> {
-                            time = r.nextLong()
-                            if (System.currentTimeMillis() - time > maxAge) return@withContext null
-                        }
-                        "cats" -> {
-                            r.beginArray()
-                            while (r.hasNext()) {
-                                r.beginArray()
-                                val id = r.nextString()
-                                val name = r.nextString()
-                                while (r.hasNext()) r.skipValue()
-                                r.endArray()
-                                cats += Category(id, name)
-                            }
-                            r.endArray()
-                        }
-                        "items" -> {
-                            r.beginArray()
-                            while (r.hasNext()) readEntry(r)?.let { items += it }
-                            r.endArray()
-                        }
-                        else -> r.skipValue()
-                    }
-                }
-                r.endObject()
-                if (fileSig != sig) null else SectionData(cats, items)
+        if (!f.exists()) null else try {
+            val r = JsonReader(BufferedReader(InputStreamReader(FileInputStream(f), Charsets.UTF_8), 64 * 1024))
+            try {
+                parseCache(r, sig, maxAge)
+            } finally {
+                r.close()
             }
         } catch (e: Throwable) {
             null // auch OutOfMemoryError: dann lieber neu vom Server laden
         }
+    }
+
+    /** Liest die Datei; null, wenn sie nicht passt oder zu alt ist. */
+    private fun parseCache(r: JsonReader, sig: String, maxAge: Long): SectionData? {
+        var fileSig = ""
+        val cats = ArrayList<Category>()
+        val items = ArrayList<Entry>()
+        r.beginObject()
+        while (r.hasNext()) {
+            when (r.nextName()) {
+                "sig" -> {
+                    fileSig = r.nextString()
+                    if (fileSig != sig) return null
+                }
+                "time" -> {
+                    val time = r.nextLong()
+                    if (System.currentTimeMillis() - time > maxAge) return null
+                }
+                "cats" -> {
+                    r.beginArray()
+                    while (r.hasNext()) {
+                        r.beginArray()
+                        val id = r.nextString()
+                        val name = r.nextString()
+                        while (r.hasNext()) r.skipValue()
+                        r.endArray()
+                        cats += Category(id, name)
+                    }
+                    r.endArray()
+                }
+                "items" -> {
+                    r.beginArray()
+                    while (r.hasNext()) {
+                        val e = readEntry(r)
+                        if (e != null) items += e
+                    }
+                    r.endArray()
+                }
+                else -> r.skipValue()
+            }
+        }
+        r.endObject()
+        return if (fileSig == sig) SectionData(cats, items) else null
     }
 
     private fun JsonReader.str(): String? {
@@ -168,10 +177,11 @@ object Repo {
         return Entry(t, i, name, icon, cat, ext, arch, epg, added, sid, year, rating, genre)
     }
 
-    private suspend fun writeDisk(f: File, sig: String, d: SectionData) = withContext(Dispatchers.IO) {
+    private suspend fun writeDisk(f: File, sig: String, d: SectionData): Unit = withContext(Dispatchers.IO) {
         val tmp = File(f.parentFile, f.name + ".tmp")
         try {
-            JsonWriter(BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8), 64 * 1024)).use { w ->
+            val w = JsonWriter(BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8), 64 * 1024))
+            try {
                 w.beginObject()
                 w.name("sig").value(sig)
                 w.name("time").value(System.currentTimeMillis())
@@ -198,12 +208,18 @@ object Repo {
                 }
                 w.endArray()
                 w.endObject()
+            } finally {
+                w.close()
             }
             if (!tmp.renameTo(f)) {
-                tmp.copyTo(f, overwrite = true); tmp.delete()
+                tmp.copyTo(f, overwrite = true)
+                tmp.delete()
+            } else {
+                Unit
             }
         } catch (e: Throwable) {
             tmp.delete()
         }
+        Unit
     }
 }
