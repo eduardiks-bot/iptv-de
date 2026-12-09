@@ -204,7 +204,7 @@ class MainActivity : AppCompatActivity() {
 
         // Kategorien + Raster
         categoryList.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
-        categoryAdapter = CategoryAdapter({ c -> selectCategory(c.id) })
+        categoryAdapter = CategoryAdapter(onClick = { c -> selectCategory(c.id) }, onLongClick = { c -> categoryMenu(c) })
         categoryList.adapter = categoryAdapter
 
         val grid = GridLayoutManager(this, 4)
@@ -375,7 +375,7 @@ class MainActivity : AppCompatActivity() {
                 val d = if (s == Section.LIVE) {
                     ensureLive(force) ?: throw java.io.IOException("Senderliste nicht erreichbar")
                 } else {
-                    Repo.load(applicationContext, api, prefs, s, force)
+                    withoutHiddenCategories(s, Repo.load(applicationContext, api, prefs, s, force))
                 }
                 if (section != s) return@launch
                 if (s == Section.LIVE) {
@@ -451,11 +451,11 @@ class MainActivity : AppCompatActivity() {
             val list = (if (withEpg.size >= 10) withEpg else live).take(40)
             if (list.isNotEmpty()) rows += HomeItem.Row("live", "📺 Läuft gerade", list)
         }
-        Repo.peek(Section.MOVIES)?.let { m ->
+        Repo.peek(Section.MOVIES)?.let { withoutHiddenCategories(Section.MOVIES, it) }?.let { m ->
             val newest = m.entries.distinctBy { it.id }.sortedByDescending { it.added }.take(40)
             if (newest.isNotEmpty()) rows += HomeItem.Row("newmovies", "🆕 Neue Filme", newest)
         }
-        Repo.peek(Section.SERIES)?.let { m ->
+        Repo.peek(Section.SERIES)?.let { withoutHiddenCategories(Section.SERIES, it) }?.let { m ->
             val newest = m.entries.distinctBy { it.id }.sortedByDescending { it.added }.take(40)
             if (newest.isNotEmpty()) rows += HomeItem.Row("newseries", "🆕 Neue Serien", newest)
         }
@@ -688,6 +688,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ===================== Kategorien ausblenden =====================
+
+    /** Filme/Serien: ausgeblendete Kategorien und ihre Inhalte entfernen. */
+    private fun withoutHiddenCategories(s: Section, d: Repo.SectionData): Repo.SectionData {
+        val hidden = prefs.hiddenCategoryIds(s)
+        if (hidden.isEmpty()) return d
+        return Repo.SectionData(d.categories.filter { it.id !in hidden }, d.entries.filter { it.categoryId !in hidden })
+    }
+
+    /** Lange auf eine Kategorie drücken: ausblenden. */
+    private fun categoryMenu(c: Category) {
+        if (section != Section.LIVE && section != Section.MOVIES && section != Section.SERIES) return
+        if (c.id.startsWith("__")) return // "Alle", "Favoriten" usw. lassen sich nicht ausblenden
+        val s = section
+        AlertDialog.Builder(this)
+            .setTitle(c.name)
+            .setItems(arrayOf("🚫 Kategorie ausblenden", "Abbrechen")) { _, which ->
+                if (which != 0) return@setItems
+                prefs.hideCategory(s, c)
+                if (selectedCategory == c.id) selectedCategory = ALL
+                Toast.makeText(this, "„${c.name}“ ausgeblendet – zurückholen unter ⚙ oder „Senderliste bearbeiten“", Toast.LENGTH_LONG).show()
+                if (s == Section.LIVE) rawLive?.let { applyLive(it, keepCategory = true) } else loadBrowse(s, false)
+            }.show()
+    }
+
     // ===================== Fernseher: Live-TV mit Vorschau =====================
 
     private fun selectCategory(id: String) {
@@ -710,8 +735,9 @@ class MainActivity : AppCompatActivity() {
 
         cats.layoutManager = LinearLayoutManager(this)
         liveCatAdapter = CategoryAdapter(
-            { c -> selectCategory(c.id) },
-            { c ->
+            onClick = { c -> selectCategory(c.id) },
+            onLongClick = { c -> categoryMenu(c) },
+            onFocus = { c ->
                 // Kategorie nach kurzem Verweilen automatisch auswählen
                 catFocusRun?.let { handler.removeCallbacks(it) }
                 val r = Runnable { if (selectedCategory != c.id) selectCategory(c.id) }

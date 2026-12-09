@@ -204,6 +204,12 @@
             android:text="Ausgeblendete Sender verwalten" />
 
         <TextView
+            android:id="@+id/btnHiddenCats"
+            style="@style/Tab"
+            android:layout_marginBottom="8dp"
+            android:text="Ausgeblendete Kategorien verwalten" />
+
+        <TextView
             android:id="@+id/btnResetCheck"
             style="@style/Tab"
             android:layout_marginTop="8dp"

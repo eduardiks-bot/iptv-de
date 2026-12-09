@@ -92,7 +92,7 @@ object Channels {
 
     /** Ergebnis wiederverwenden, solange sich Liste und Einstellungen nicht geändert haben. */
     fun process(data: Repo.SectionData, prefs: Prefs, applyHidden: Boolean = true): Repo.SectionData {
-        val key = "$applyHidden|${prefs.hideDead}|${prefs.dedupe}|${prefs.deadIds.hashCode()}|${prefs.hiddenChannels().keys.hashCode()}"
+        val key = "$applyHidden|${prefs.hideDead}|${prefs.dedupe}|${prefs.deadIds.hashCode()}|${prefs.hiddenChannels().keys.hashCode()}|${prefs.hiddenCategories().keys.hashCode()}"
         val cached = lastOutput
         if (cached != null && lastInput === data && lastKey == key) return cached
         return processUncached(data, prefs, applyHidden).also {
@@ -105,6 +105,9 @@ object Channels {
         var entries = data.entries
         val hidden = prefs.hiddenChannels().keys
         if (applyHidden && hidden.isNotEmpty()) entries = entries.filter { groupKey(it) !in hidden }
+        // ganze Kategorien ausblenden (vor dem Zusammenfassen: Sender in anderen Kategorien bleiben sichtbar)
+        val hiddenCats = prefs.hiddenCategoryIds(Section.LIVE)
+        if (applyHidden && hiddenCats.isNotEmpty()) entries = entries.filter { it.categoryId !in hiddenCats }
         if (prefs.hideDead && dead.isNotEmpty()) entries = entries.filter { it.id !in dead }
 
         if (prefs.dedupe) {

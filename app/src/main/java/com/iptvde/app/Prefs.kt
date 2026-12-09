@@ -72,6 +72,29 @@ class Prefs(context: Context) {
 
     fun hideChannel(key: String, name: String) = setHiddenChannels(hiddenChannels() + (key to name))
 
+    /** Ausgeblendete Kategorien: "LIVE:12" -> Anzeigename */
+    fun hiddenCategories(): Map<String, String> {
+        val o = try { JSONObject(str("hiddenCategories", "{}")) } catch (e: Exception) { JSONObject() }
+        val m = LinkedHashMap<String, String>()
+        o.keys().forEach { k -> m[k] = o.optString(k) }
+        return m
+    }
+
+    fun setHiddenCategories(m: Map<String, String>) {
+        val o = JSONObject()
+        m.forEach { (k, v) -> o.put(k, v) }
+        put("hiddenCategories", o.toString())
+    }
+
+    fun hideCategory(section: Section, c: Category) =
+        setHiddenCategories(hiddenCategories() + ("${section.name}:${c.id}" to c.name))
+
+    /** IDs der ausgeblendeten Kategorien eines Bereichs */
+    fun hiddenCategoryIds(section: Section): Set<String> {
+        val prefix = section.name + ":"
+        return hiddenCategories().keys.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }.toSet()
+    }
+
     /** Zusätzliche Wörter/Zeichen, die aus allen Namen entfernt werden (Komma-getrennt). */
     var nameStrip: String
         get() = str("nameStrip", "")

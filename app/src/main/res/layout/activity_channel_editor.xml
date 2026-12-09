@@ -23,7 +23,8 @@
         android:orientation="horizontal">
 
         <TextView android:id="@+id/tabAll" style="@style/TopButton" android:text="Alle Sender" />
-        <TextView android:id="@+id/tabFav" style="@style/TopButton" android:text="★ Favoriten-Reihenfolge" />
+        <TextView android:id="@+id/tabFav" style="@style/TopButton" android:text="★ Reihenfolge" />
+        <TextView android:id="@+id/tabCats" style="@style/TopButton" android:text="Kategorien" />
     </LinearLayout>
 
     <EditText

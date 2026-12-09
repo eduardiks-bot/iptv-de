@@ -22,7 +22,9 @@ fun View.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 class CategoryAdapter(
     private val onClick: (Category) -> Unit,
     /** Fernseher: Kategorie schon beim Darüberfahren auswählen */
-    private val onFocus: ((Category) -> Unit)? = null
+    private val onFocus: ((Category) -> Unit)? = null,
+    /** Lange drücken (z. B. Kategorie ausblenden) */
+    private val onLongClick: ((Category) -> Unit)? = null
 ) : RecyclerView.Adapter<CategoryAdapter.VH>() {
 
     private var items: List<Category> = emptyList()
@@ -58,6 +60,7 @@ class CategoryAdapter(
         holder.text.text = c.name
         holder.itemView.isSelected = c.id == selectedId
         holder.itemView.setOnClickListener { onClick(c) }
+        if (onLongClick != null) holder.itemView.setOnLongClickListener { onLongClick.invoke(c); true }
         if (onFocus != null) {
             holder.itemView.setOnFocusChangeListener { v, has ->
                 v.animate().scaleX(if (has) 1.03f else 1f).scaleY(if (has) 1.03f else 1f).setDuration(120).start()

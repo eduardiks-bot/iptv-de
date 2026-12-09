@@ -74,6 +74,37 @@ class LoginActivity : AppCompatActivity() {
         cbAutoStart.isChecked = prefs.autoStartLast
         cbAutoUpdate.isChecked = prefs.autoUpdate
         etStrip.setText(prefs.nameStrip)
+        val btnHiddenCats = findViewById<TextView>(R.id.btnHiddenCats)
+        fun updateHiddenCatsLabel() {
+            btnHiddenCats.text = "Ausgeblendete Kategorien verwalten (${prefs.hiddenCategories().size})"
+        }
+        updateHiddenCatsLabel()
+        btnHiddenCats.setOnClickListener {
+            val hidden = prefs.hiddenCategories()
+            if (hidden.isEmpty()) {
+                status.text = "Keine Kategorien ausgeblendet. Lange auf eine Kategorie drücken → „Kategorie ausblenden“."
+                return@setOnClickListener
+            }
+            val keys = hidden.keys.toList()
+            val label = mapOf("LIVE" to "Sender", "MOVIES" to "Filme", "SERIES" to "Serien")
+            val names = keys.map { k -> "${hidden[k] ?: k}  (${label[k.substringBefore(":")] ?: ""})" }.toTypedArray()
+            val checked = BooleanArray(keys.size) { true }
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Haken entfernen = wieder einblenden")
+                .setMultiChoiceItems(names, checked) { _, which, isChecked -> checked[which] = isChecked }
+                .setPositiveButton("Speichern") { _, _ ->
+                    prefs.setHiddenCategories(keys.filterIndexed { i, _ -> checked[i] }.associateWith { hidden[it] ?: it })
+                    updateHiddenCatsLabel()
+                    status.text = "Gespeichert."
+                }
+                .setNeutralButton("Alle einblenden") { _, _ ->
+                    prefs.setHiddenCategories(emptyMap())
+                    updateHiddenCatsLabel()
+                    status.text = "Alle Kategorien wieder eingeblendet."
+                }
+                .setNegativeButton("Abbrechen", null)
+                .show()
+        }
         val btnHidden = findViewById<TextView>(R.id.btnHidden)
         fun updateHiddenLabel() {
             btnHidden.text = "Ausgeblendete Sender verwalten (${prefs.hiddenChannels().size})"

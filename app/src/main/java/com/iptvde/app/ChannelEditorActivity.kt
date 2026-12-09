@@ -31,9 +31,14 @@ class ChannelEditorActivity : AppCompatActivity() {
     private lateinit var search: EditText
     private lateinit var tabAll: TextView
     private lateinit var tabFav: TextView
+    private lateinit var tabCats: TextView
+    private lateinit var list: RecyclerView
+    private lateinit var catAdapter: CategoryToggleAdapter
 
     private var all: List<Entry> = emptyList()
-    private var showFavs = false
+    private var allCats: List<Category> = emptyList()
+    /** 0 = alle Sender, 1 = Favoriten-Reihenfolge, 2 = Kategorien */
+    private var tab = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,15 +49,18 @@ class ChannelEditorActivity : AppCompatActivity() {
         search = findViewById(R.id.search)
         tabAll = findViewById(R.id.tabAll)
         tabFav = findViewById(R.id.tabFav)
+        tabCats = findViewById(R.id.tabCats)
         val progress = findViewById<ProgressBar>(R.id.progress)
 
-        val list = findViewById<RecyclerView>(R.id.list)
+        list = findViewById(R.id.list)
         list.layoutManager = LinearLayoutManager(this)
         adapter = EditorAdapter(prefs, ::render)
+        catAdapter = CategoryToggleAdapter(prefs, ::render)
         list.adapter = adapter
 
-        tabAll.setOnClickListener { showFavs = false; render() }
-        tabFav.setOnClickListener { showFavs = true; render() }
+        tabAll.setOnClickListener { tab = 0; render() }
+        tabFav.setOnClickListener { tab = 1; render() }
+        tabCats.setOnClickListener { tab = 2; render() }
         findViewById<View>(R.id.btnSend).setOnClickListener {
             startActivity(Intent(this, BackupActivity::class.java))
         }
@@ -68,6 +76,7 @@ class ChannelEditorActivity : AppCompatActivity() {
                 val raw = Repo.load(applicationContext, api, prefs, Section.LIVE)
                 // Alle Sender, auch ausgeblendete – jeweils nur die beste Version
                 all = Channels.process(raw, prefs, applyHidden = false).entries.distinctBy { it.id }
+                allCats = raw.categories
                 render()
             } catch (e: Exception) {
                 status.text = "Fehler beim Laden: ${e.message ?: e.javaClass.simpleName}"
@@ -78,12 +87,22 @@ class ChannelEditorActivity : AppCompatActivity() {
     }
 
     private fun render() {
-        tabAll.isSelected = !showFavs
-        tabFav.isSelected = showFavs
-        search.visibility = if (showFavs) View.GONE else View.VISIBLE
+        tabAll.isSelected = tab == 0
+        tabFav.isSelected = tab == 1
+        tabCats.isSelected = tab == 2
+        search.visibility = if (tab == 1) View.GONE else View.VISIBLE
         val hidden = prefs.hiddenChannels()
         val favs = prefs.favorites().filter { it.type == EntryType.LIVE }
-        if (showFavs) {
+        if (tab == 2) {
+            if (list.adapter !== catAdapter) list.adapter = catAdapter
+            val q = XtreamApi.norm(search.text.toString())
+            val cats = if (q.isEmpty()) allCats else allCats.filter { XtreamApi.norm(it.name).contains(q) }
+            catAdapter.submit(cats)
+            status.text = "${allCats.size} Kategorien · ${prefs.hiddenCategoryIds(Section.LIVE).size} ausgeblendet · 👁/🚫 zum Umschalten"
+            return
+        }
+        if (list.adapter !== adapter) list.adapter = adapter
+        if (tab == 1) {
             adapter.submit(favs, reorder = true)
             status.text = if (favs.isEmpty()) "Noch keine Favoriten – im Reiter „Alle Sender“ mit ☆ markieren."
             else "${favs.size} Favoriten · Reihenfolge mit ▲ ▼ ändern (so erscheinen sie am TV)"
@@ -131,6 +150,8 @@ class EditorAdapter(
         val key = Channels.groupKey(e)
         val isHidden = key in hiddenKeys
         val isFav = e.key in favKeys
+        (h.logo.parent as? View)?.visibility = View.VISIBLE
+        h.fav.visibility = View.VISIBLE
         h.name.text = if (reorder) "${position + 1}.  ${e.name}" else e.name
         h.name.alpha = if (isHidden) 0.45f else 1f
         if (e.icon.isNullOrBlank()) h.logo.setImageResource(R.drawable.placeholder)
@@ -155,6 +176,47 @@ class EditorAdapter(
         h.down.visibility = if (reorder) View.VISIBLE else View.GONE
         h.up.setOnClickListener { prefs.moveFavorite(e, -1); onChanged() }
         h.down.setOnClickListener { prefs.moveFavorite(e, +1); onChanged() }
+    }
+
+    override fun getItemCount() = items.size
+}
+
+/** Kategorien der Senderliste ein-/ausblenden. */
+class CategoryToggleAdapter(
+    private val prefs: Prefs,
+    private val onChanged: () -> Unit
+) : RecyclerView.Adapter<EditorAdapter.VH>() {
+
+    private var items: List<Category> = emptyList()
+    private var hidden: Set<String> = emptySet()
+
+    fun submit(list: List<Category>) {
+        items = list
+        hidden = prefs.hiddenCategoryIds(Section.LIVE)
+        notifyDataSetChanged()
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+        EditorAdapter.VH(LayoutInflater.from(parent.context).inflate(R.layout.item_editor_row, parent, false))
+
+    override fun onBindViewHolder(h: EditorAdapter.VH, position: Int) {
+        val c = items[position]
+        val isHidden = c.id in hidden
+        h.name.text = c.name
+        h.name.alpha = if (isHidden) 0.45f else 1f
+        (h.logo.parent as? View)?.visibility = View.GONE
+        h.fav.visibility = View.GONE
+        h.up.visibility = View.GONE
+        h.down.visibility = View.GONE
+        h.visible.visibility = View.VISIBLE
+        h.visible.text = if (isHidden) "🚫" else "👁"
+        h.visible.setOnClickListener {
+            val key = "${Section.LIVE.name}:${c.id}"
+            val m = prefs.hiddenCategories().toMutableMap()
+            if (isHidden) m.remove(key) else m[key] = c.name
+            prefs.setHiddenCategories(m)
+            onChanged()
+        }
     }
 
     override fun getItemCount() = items.size
