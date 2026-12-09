@@ -64,10 +64,10 @@ class SeriesActivity : AppCompatActivity() {
         seasonList.layoutManager = LinearLayoutManager(
             this, if (portrait) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL, false
         )
-        seasonAdapter = CategoryAdapter { c ->
+        seasonAdapter = CategoryAdapter(onClick = { c ->
             seasonAdapter.select(c.id)
             showSeason(c.id.toInt())
-        }
+        })
         seasonList.adapter = seasonAdapter
 
         val episodeList = findViewById<RecyclerView>(R.id.episodeList)

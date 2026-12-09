@@ -70,12 +70,12 @@ class GuideActivity : AppCompatActivity() {
 
         val cats = findViewById<RecyclerView>(R.id.guideCategories)
         cats.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
-        catAdapter = CategoryAdapter { c ->
+        catAdapter = CategoryAdapter(onClick = { c ->
             category = c.id
             catAdapter.select(c.id)
             render()
             list.scrollToPosition(0)
-        }
+        })
         cats.adapter = catAdapter
 
         list.layoutManager = LinearLayoutManager(this)

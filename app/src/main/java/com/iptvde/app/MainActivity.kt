@@ -213,7 +213,11 @@ class MainActivity : AppCompatActivity() {
         entryGrid.adapter = entryAdapter
         entryGrid.setHasFixedSize(true)
         liveTv = findViewById(R.id.liveTv)
-        if (tv && liveTv != null) setupTvLive() else liveTv = null
+        if (tv && liveTv != null) {
+            setupTvLive()
+        } else {
+            liveTv = null
+        }
         entryGrid.setItemViewCacheSize(24)
         homeList.setItemViewCacheSize(8)
         // Raster in 150-dp-Spalten; Senderkarten sind doppelt so breit
